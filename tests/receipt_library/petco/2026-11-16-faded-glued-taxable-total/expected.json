@@ -1,0 +1,19 @@
+{
+  "reviewed": true,
+  "reviewed_by": "Written by Claude from the maintainer's 2026-11-17 Dell run (OCR Diagnostic 51212b43) and the printed subtotal, tax and total. Maintainer to confirm against the photo.",
+  "layout_notes": "Faded receipt with heavy back-of-receipt show-through. One item: UPC, name, price and T marker on one row. OCR glued noise onto the label as 'uieoTaxableTotal ... 14.49' (RL-88); it must be a summary row, not a second item. Subtotal and Tax rows also carry noise around the label. Printed count '1 Item' near the bottom.",
+  "store_name": "Petco",
+  "transaction_date": "2026-11-16",
+  "items": [
+    {
+      "name": "SOPH-30# REFILL FF A1",
+      "quantity": 1,
+      "line_total": 14.49,
+      "tax_marker": "T"
+    }
+  ],
+  "subtotal": 14.49,
+  "tax": 1.20,
+  "total": 15.69,
+  "printed_item_count": 1
+}

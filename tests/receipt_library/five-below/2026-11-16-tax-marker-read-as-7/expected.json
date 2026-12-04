@@ -1,0 +1,31 @@
+{
+  "reviewed": true,
+  "reviewed_by": "Written by Claude from the maintainer's 2026-11-20 Dell run (OCR Diagnostic 80836471, RL-000095) and the earlier run RL-000091 of the same receipt. Maintainer to confirm against the photo.",
+  "layout_notes": "Three items, each 'UPC NAME $5.00T' with a '1 @ $5.00' quantity row below. OCR read the first item's T tax marker as 7 ('$5.007', RL-92). Logo read as 'five BELW'; the next header line is the store number plus the mall name (RL-93). Footer names Five Below and FIVEBELOW.COM.",
+  "store_name": "Five Below",
+  "transaction_date": "2026-11-16",
+  "items": [
+    {
+      "name": "CHOCOR00MS BAG",
+      "quantity": 1,
+      "line_total": 5.0,
+      "tax_marker": "T"
+    },
+    {
+      "name": "NEW 2PK IP1615PR0 TG",
+      "quantity": 1,
+      "line_total": 5.0,
+      "tax_marker": "T"
+    },
+    {
+      "name": "WFL CHILI NO SHLL 40",
+      "quantity": 1,
+      "line_total": 5.0,
+      "tax_marker": "T"
+    }
+  ],
+  "subtotal": 15.0,
+  "tax": 1.24,
+  "total": 16.24,
+  "printed_item_count": null
+}

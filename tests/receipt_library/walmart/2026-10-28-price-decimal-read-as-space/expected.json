@@ -1,0 +1,42 @@
+{
+  "reviewed": true,
+  "reviewed_by": "Written by Claude from the maintainer's 2026-11-20 Dell run (OCR Diagnostic aa4fead2, saved RL-000096: 5 items, 20.20, GV BASMATI 3.62 added by hand). Maintainer to confirm against the photo.",
+  "layout_notes": "Walmart layout 'NAME UPC F PRICE N'. OCR read the GV BASMATI price decimal point as a space ('F 3 62', RL-94). The 'WM Supe center' header sits above the address and ST#/TE#/TR# line (RL-95). Butter UPC is glued to the F flag; cream and chicken lines show no tax marker in OCR.",
+  "store_name": "Walmart",
+  "transaction_date": "2026-10-28",
+  "items": [
+    {
+      "name": "GV BASMATI",
+      "quantity": 1,
+      "line_total": 3.62
+    },
+    {
+      "name": "GV WP CREAM",
+      "quantity": 1,
+      "line_total": 2.96,
+      "tax_marker": null
+    },
+    {
+      "name": "MUSHROOMS",
+      "quantity": 1,
+      "line_total": 2.35,
+      "tax_marker": "N"
+    },
+    {
+      "name": "BUTTER QTRS 034500151360F",
+      "quantity": 1,
+      "line_total": 4.46,
+      "tax_marker": "N"
+    },
+    {
+      "name": "CHIECK D98 QTY 1",
+      "quantity": 1,
+      "line_total": 6.81,
+      "tax_marker": null
+    }
+  ],
+  "subtotal": 20.2,
+  "tax": 0.0,
+  "total": 20.2,
+  "printed_item_count": 5
+}

@@ -1,0 +1,109 @@
+name: windows-installer
+
+# RL-103: build TalliUpper-Setup-<version>.exe, install it on a clean Windows
+# runner, start it, stop it and uninstall it. On a published GitHub release the
+# tested setup file is attached to that release.
+
+on:
+  workflow_dispatch:
+  release:
+    types: [published]
+  pull_request:
+    paths:
+      - "installer/**"
+      - ".github/workflows/windows-installer.yml"
+      - "requirements*.txt"
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Pick the version
+        id: version
+        run: |
+          if ($env:GITHUB_EVENT_NAME -eq 'release') {
+            $version = '${{ github.event.release.tag_name }}'.TrimStart('v')
+          } else {
+            $version = "0.0.0-dev.$($env:GITHUB_SHA.Substring(0, 7))"
+          }
+          "value=$version" >> $env:GITHUB_OUTPUT
+
+      - name: Make sure Inno Setup 6 is installed
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --yes --no-progress
+          }
+
+      - name: Build the setup file
+        run: .\installer\build.ps1 -Version '${{ steps.version.outputs.value }}'
+
+      - name: Install it silently, like a new user
+        run: |
+          $setup = Get-ChildItem installer\Output\TalliUpper-Setup-*.exe | Select-Object -First 1
+          $log = Join-Path $env:RUNNER_TEMP 'setup.log'
+          $process = Start-Process -FilePath $setup.FullName -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$log`"" -Wait -PassThru
+          Get-Content $log -Tail 40
+          if ($process.ExitCode -ne 0) { throw "Setup exit code $($process.ExitCode)" }
+          Get-Content "$env:LOCALAPPDATA\TalliUpper\logs\install-packages.log" -Tail 30
+
+      - name: Check the installed files and packages
+        run: |
+          $app = "$env:LOCALAPPDATA\Programs\TalliUpper"
+          foreach ($path in 'python\python.exe', 'python\pythonw.exe', 'python\.talliupper_packages_ready', 'app\app.py', 'tools\Launch-TalliUpper.ps1', 'constraints.txt', 'unins000.exe') {
+            if (-not (Test-Path (Join-Path $app $path))) { throw "Missing $path" }
+          }
+          & "$app\python\python.exe" -c "import paddle, paddleocr, pypdfium2, pillow_heif, reportlab, streamlit; print('imports ok')"
+          if ($LASTEXITCODE -ne 0) { throw 'Package imports failed' }
+          $shortcut = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\TalliUpper\TalliUpper.lnk"
+          if (-not (Test-Path $shortcut)) { throw 'Start menu shortcut missing' }
+
+      - name: Start TalliUpper from the installed copy and load the page
+        run: |
+          $app = "$env:LOCALAPPDATA\Programs\TalliUpper"
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$app\tools\Launch-TalliUpper.ps1" -NoBrowser
+          if ($LASTEXITCODE -ne 0) {
+            Get-Content "$env:LOCALAPPDATA\TalliUpper\logs\streamlit-error.log" -ErrorAction SilentlyContinue
+            throw 'Launcher failed'
+          }
+          $response = Invoke-WebRequest -Uri 'http://localhost:8520/_stcore/health' -UseBasicParsing
+          if ($response.Content -notmatch 'ok') { throw "Health check said: $($response.Content)" }
+          Write-Host 'TalliUpper answered on port 8520.'
+
+      - name: Stop it, uninstall it, and confirm receipts stay
+        run: |
+          $app = "$env:LOCALAPPDATA\Programs\TalliUpper"
+          $data = "$env:LOCALAPPDATA\TalliUpper\data"
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$app\tools\Stop-TalliUpper.ps1"
+          if (Get-NetTCPConnection -LocalPort 8520 -State Listen -ErrorAction SilentlyContinue) { throw 'TalliUpper still running after Stop' }
+          # Stand-in for a saved receipt.
+          New-Item -ItemType Directory -Force -Path $data | Out-Null
+          Set-Content -Path "$data\keep-me.txt" -Value 'receipt'
+          $process = Start-Process -FilePath "$app\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Uninstall exit code $($process.ExitCode)" }
+          # The uninstaller finishes removing its own folder just after it exits.
+          Start-Sleep -Seconds 5
+          if (Test-Path "$app\app") { throw 'App folder still there after uninstall' }
+          if (-not (Test-Path "$data\keep-me.txt")) { throw 'Uninstall removed the receipts folder' }
+          Write-Host 'Uninstall removed the app and kept the receipts folder.'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TalliUpper-Setup
+          path: |
+            installer/Output/*.exe
+            installer/build/constraints.txt
+
+      - name: Attach to the GitHub release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload '${{ github.event.release.tag_name }}' (Get-ChildItem installer\Output\*.exe).FullName --clobber

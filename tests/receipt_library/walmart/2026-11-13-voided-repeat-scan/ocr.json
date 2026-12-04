@@ -1,0 +1,156 @@
+{
+  "source": "Walmart receipt of 2026-11-13 (saved RL-000099). Standard OCR pass from the Dell's OCR Diagnostic export 6837fe76 (2026-11-26). The second scan of MS ASSTDANIS was voided: '** VOIDED ENTRY **' and the item again without a price; the subtotal 49.04 and '# ITEMS SOLD 5' still include the first, charged scan (RL-100).",
+  "redaction": "Survey ID, store phone, manager name, street address, ZIP, ST#/OP#/TE#/TR#, TC# number, Walmart Pay account digits, approval code and the footer left out. The diagnostic redactor masked the PBTUNA4CT and FRSKSHRED 48 UPC-and-price runs as payment numbers; each UPC is replaced by the placeholder 000000000000 and the price restored from the saved receipt (1.97 and 35.16). OCR read the FRSKSHRED tax flag X as Y.",
+  "lines": [
+    {
+      "text": "Walmart",
+      "confidence": 1.0,
+      "box": [
+        702,
+        427,
+        1116,
+        521
+      ]
+    },
+    {
+      "text": "WM Supercenter",
+      "confidence": 1.0,
+      "box": [
+        750,
+        522,
+        1061,
+        572
+      ]
+    },
+    {
+      "text": "# ITEMS SOLD 5",
+      "confidence": 1.0,
+      "box": [
+        738,
+        773,
+        1050,
+        819
+      ]
+    },
+    {
+      "text": "6CTCR0ISSANT 681131225100 F 4.47 N",
+      "confidence": 0.98,
+      "box": [
+        488,
+        1048,
+        1280,
+        1106
+      ]
+    },
+    {
+      "text": "MS ASSTDANIS 194346713560 F 5.97 N",
+      "confidence": 1.0,
+      "box": [
+        485,
+        1088,
+        1276,
+        1148
+      ]
+    },
+    {
+      "text": "** VOIDED ENTRY **",
+      "confidence": 1.0,
+      "box": [
+        486,
+        1142,
+        865,
+        1184
+      ]
+    },
+    {
+      "text": "MS ASSTDANIS 194346713560 F",
+      "confidence": 1.0,
+      "box": [
+        485,
+        1179,
+        1055,
+        1228
+      ]
+    },
+    {
+      "text": "PBTUNA4CT 000000000000 1.97 X",
+      "confidence": 0.98,
+      "box": [
+        487,
+        1209,
+        1274,
+        1268
+      ]
+    },
+    {
+      "text": "FRENCH BREAD 200989000000 F 1.47 N",
+      "confidence": 1.0,
+      "box": [
+        482,
+        1252,
+        1275,
+        1312
+      ]
+    },
+    {
+      "text": "FRSKSHRED 48 000000000000 35.16 Y",
+      "confidence": 0.93,
+      "box": [
+        482,
+        1291,
+        1272,
+        1356
+      ]
+    },
+    {
+      "text": "SUBTOTAL 49.04",
+      "confidence": 1.0,
+      "box": [
+        853,
+        1374,
+        1225,
+        1438
+      ]
+    },
+    {
+      "text": "TAX1 8.2500 % 3.06",
+      "confidence": 0.98,
+      "box": [
+        717,
+        1408,
+        1224,
+        1485
+      ]
+    },
+    {
+      "text": "WMP CREDIT CARD TEND TOTAL 52.10 52.10",
+      "confidence": 1.0,
+      "box": [
+        742,
+        1451,
+        1222,
+        1540
+      ]
+    },
+    {
+      "text": "CHANGE DUE 0.00",
+      "confidence": 1.0,
+      "box": [
+        814,
+        1527,
+        1221,
+        1596
+      ]
+    },
+    {
+      "text": "11/13/26 09:05:31",
+      "confidence": 1.0,
+      "box": [
+        651,
+        1725,
+        1082,
+        1796
+      ]
+    }
+  ]
+}

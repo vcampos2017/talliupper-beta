@@ -1,0 +1,18 @@
+{
+  "reviewed": true,
+  "reviewed_by": "Written by Claude from the maintainer's 2026-11-26 Dell OCR Diagnostic (6837fe76) of the receipt saved as RL-000099. The five rows, subtotal 49.04, tax 3.06 (8.25% of the two X rows, 37.13) and total 52.10 agree with each other. Maintainer to confirm against the photo.",
+  "layout_notes": "Walmart layout: name, 12-digit UPC, F flag, price, tax flag (N/X). The cashier scanned MS ASSTDANIS twice and voided the second scan: '** VOIDED ENTRY **' is printed after the first (charged) row, followed by the item again with no price. The subtotal and '# ITEMS SOLD 5' include the charged Danish. OCR glued the marker and the repeat onto the Danish's name before RL-100, and read the FRSKSHRED 48 tax flag X as Y.",
+  "store_name": "Walmart",
+  "transaction_date": "2026-11-13",
+  "items": [
+    {"name": "6CTCR0ISSANT", "quantity": 1, "line_total": 4.47, "tax_marker": "N"},
+    {"name": "MS ASSTDANIS", "quantity": 1, "line_total": 5.97, "tax_marker": "N"},
+    {"name": "PBTUNA4CT", "quantity": 1, "line_total": 1.97, "tax_marker": "X"},
+    {"name": "FRENCH BREAD", "quantity": 1, "line_total": 1.47, "tax_marker": "N"},
+    {"name": "FRSKSHRED 48", "quantity": 1, "line_total": 35.16, "tax_marker": "X"}
+  ],
+  "subtotal": 49.04,
+  "tax": 3.06,
+  "total": 52.10,
+  "printed_item_count": 5
+}

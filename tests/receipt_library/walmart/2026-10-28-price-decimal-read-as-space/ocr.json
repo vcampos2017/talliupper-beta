@@ -1,0 +1,296 @@
+{
+  "source": "Walmart receipt 2026-10-28, Dell run 2026-11-20 (OCR Diagnostic aa4fead2, saved RL-000096). OCR read 'GV BASMATI ... F 3.62' as 'F 3 62' (RL-94); missing-item recovery offered the 'WM Supe center' header (RL-95).",
+  "redaction": "Survey ID, ZIP, manager name, store/operator/terminal/transaction numbers and account digits masked. The diagnostic redactor masked the cream UPC and part of its price as a payment number ('[REDACTED PAYMENT NUMBER].96'); it is replaced by the placeholder UPC 000000000000 and the price 2.96 from the saved receipt.",
+  "lines": [
+    {
+      "text": "Give us feedback @ survey.walmart.com",
+      "confidence": 0.9999,
+      "box": [
+        301,
+        341,
+        1160,
+        434
+      ]
+    },
+    {
+      "text": "Thank you! ID #:0000000000AA",
+      "confidence": 0.9969,
+      "box": [
+        305,
+        390,
+        958,
+        470
+      ]
+    },
+    {
+      "text": "Walmart",
+      "confidence": 1.0,
+      "box": [
+        576,
+        463,
+        1010,
+        566
+      ]
+    },
+    {
+      "text": "WM Supe center",
+      "confidence": 0.9611,
+      "box": [
+        632,
+        565,
+        957,
+        617
+      ]
+    },
+    {
+      "text": "[REDACTED PHONE] Mgr. [REDACTED NAME]",
+      "confidence": 0.9866,
+      "box": [
+        520,
+        609,
+        1040,
+        659
+      ]
+    },
+    {
+      "text": "[REDACTED ADDRESS]",
+      "confidence": 0.9992,
+      "box": [
+        611,
+        652,
+        955,
+        701
+      ]
+    },
+    {
+      "text": "SAN ANTONIO TX 00000",
+      "confidence": 0.9698,
+      "box": [
+        565,
+        697,
+        1021,
+        745
+      ]
+    },
+    {
+      "text": "ST# 09999 OP# 000000 TE# 00 TR# 00000",
+      "confidence": 0.9877,
+      "box": [
+        354,
+        733,
+        1201,
+        792
+      ]
+    },
+    {
+      "text": "# ITEMS SOLD 5",
+      "confidence": 0.9991,
+      "box": [
+        633,
+        827,
+        955,
+        874
+      ]
+    },
+    {
+      "text": "TC [REDACTED PAYMENT CODE] [REDACTED PAYMENT NUMBER]",
+      "confidence": 0.9988,
+      "box": [
+        479,
+        869,
+        1111,
+        921
+      ]
+    },
+    {
+      "text": "GV BASMATI 078742053030 F 3 62",
+      "confidence": 0.9954,
+      "box": [
+        357,
+        1122,
+        1176,
+        1176
+      ]
+    },
+    {
+      "text": "GV WP CREAM 000000000000 2.96",
+      "confidence": 1.0,
+      "box": [
+        356,
+        1159,
+        1180,
+        1221
+      ]
+    },
+    {
+      "text": "MUSHROOMS 681131354680 F 2.35 N",
+      "confidence": 0.9975,
+      "box": [
+        355,
+        1208,
+        1182,
+        1265
+      ]
+    },
+    {
+      "text": "BUTTER QTRS 034500151360F 4.46 N",
+      "confidence": 1.0,
+      "box": [
+        355,
+        1248,
+        1186,
+        1311
+      ]
+    },
+    {
+      "text": "CHIECK D98 QTY 1 6.81",
+      "confidence": 0.9965,
+      "box": [
+        355,
+        1294,
+        1180,
+        1357
+      ]
+    },
+    {
+      "text": "SUBTOTAL 20.20",
+      "confidence": 1.0,
+      "box": [
+        762,
+        1388,
+        1176,
+        1438
+      ]
+    },
+    {
+      "text": "TOTAL 20.20",
+      "confidence": 1.0,
+      "box": [
+        826,
+        1432,
+        1176,
+        1483
+      ]
+    },
+    {
+      "text": "WMP CREDIT CARD TEND 20.20",
+      "confidence": 1.0,
+      "box": [
+        629,
+        1473,
+        1177,
+        1527
+      ]
+    },
+    {
+      "text": "CHANGE DUE 0.00",
+      "confidence": 1.0,
+      "box": [
+        716,
+        1520,
+        1177,
+        1573
+      ]
+    },
+    {
+      "text": "PAYMENT APP",
+      "confidence": 1.0,
+      "box": [
+        360,
+        1610,
+        612,
+        1657
+      ]
+    },
+    {
+      "text": "ACCOUNT #- 0000 0 APPR [REDACTED PAYMENT CODE]",
+      "confidence": 0.9804,
+      "box": [
+        354,
+        1649,
+        1041,
+        1707
+      ]
+    },
+    {
+      "text": "20.20 TOTAL PURCHASE",
+      "confidence": 0.9987,
+      "box": [
+        422,
+        1701,
+        905,
+        1749
+      ]
+    },
+    {
+      "text": "10/28/26 09:59:19",
+      "confidence": 1.0,
+      "box": [
+        535,
+        1744,
+        1017,
+        1798
+      ]
+    },
+    {
+      "text": "Get Free Delivery",
+      "confidence": 0.999,
+      "box": [
+        705,
+        1923,
+        1104,
+        1990
+      ]
+    },
+    {
+      "text": "from this store",
+      "confidence": 1.0,
+      "box": [
+        711,
+        1983,
+        1057,
+        2042
+      ]
+    },
+    {
+      "text": "with Walmart+",
+      "confidence": 0.9999,
+      "box": [
+        700,
+        2042,
+        1042,
+        2095
+      ]
+    },
+    {
+      "text": "Scan to start a trial",
+      "confidence": 0.9932,
+      "box": [
+        568,
+        2129,
+        992,
+        2184
+      ]
+    },
+    {
+      "text": "Low prices You Can Trust. Every Day.",
+      "confidence": 0.9972,
+      "box": [
+        358,
+        2219,
+        1203,
+        2335
+      ]
+    },
+    {
+      "text": "10/28/26 09:59:29",
+      "confidence": 1.0,
+      "box": [
+        519,
+        2287,
+        1018,
+        2372
+      ]
+    }
+  ]
+}

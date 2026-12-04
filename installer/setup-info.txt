@@ -1,0 +1,15 @@
+Before you start
+
+1. Setup needs an internet connection. After copying TalliUpper (about 30 MB), it downloads the local OCR engine that reads your receipts (about 1 GB). This takes about 5 to 10 minutes and only happens once.
+
+2. A window shows the download progress. Please keep it open until setup says it is finished.
+
+3. Everything runs on this computer. Your receipt photos and records are not uploaded anywhere unless you choose the optional OpenAI reader inside TalliUpper.
+
+4. Your receipts are saved in your own user folder:
+   %LOCALAPPDATA%\TalliUpper
+   Updating or uninstalling TalliUpper keeps them, unless you choose to delete them.
+
+5. TalliUpper opens in your web browser at http://localhost:8520. Only this computer can reach it.
+
+6. Optional: TalliUpper can use a local AI model through Ollama for a second opinion on hard-to-read receipts. Ollama is a separate download and is not installed by this setup.

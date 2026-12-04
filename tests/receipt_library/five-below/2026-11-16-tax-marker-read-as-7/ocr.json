@@ -1,0 +1,446 @@
+{
+  "source": "Five Below receipt 2026-11-16, Dell run 2026-11-20 (OCR Diagnostic 80836471, saved RL-000095). OCR read the first item's '$5.00T' as '$5.007' (RL-92) and the logo as 'five BELW' (RL-93).",
+  "redaction": "Store number replaced with 09999, street address, ZIP, phone, register/transaction, associate, card number, auth code, AID and ARC masked. The diagnostic redactor masked the second item's 13-digit UPC as a payment number; it is replaced by the 12-digit placeholder 000000000000 so the row still reads as an item.",
+  "lines": [
+    {
+      "text": "five BELW",
+      "confidence": 0.99,
+      "box": [
+        559,
+        231,
+        1183,
+        392
+      ]
+    },
+    {
+      "text": "09999 MAIN PLAZA",
+      "confidence": 0.997,
+      "box": [
+        696,
+        397,
+        1020,
+        443
+      ]
+    },
+    {
+      "text": "[REDACTED ADDRESS]",
+      "confidence": 0.996,
+      "box": [
+        743,
+        436,
+        976,
+        477
+      ]
+    },
+    {
+      "text": "SAN ANTONIO, TX 78200",
+      "confidence": 0.993,
+      "box": [
+        696,
+        472,
+        1019,
+        516
+      ]
+    },
+    {
+      "text": "[REDACTED PHONE]",
+      "confidence": 0.996,
+      "box": [
+        767,
+        510,
+        958,
+        550
+      ]
+    },
+    {
+      "text": "SALE",
+      "confidence": 0.999,
+      "box": [
+        827,
+        545,
+        899,
+        585
+      ]
+    },
+    {
+      "text": "072320700526 CHOCOR00MS BAG $5.007",
+      "confidence": 0.952,
+      "box": [
+        541,
+        614,
+        1175,
+        667
+      ]
+    },
+    {
+      "text": "1 @ $5.00",
+      "confidence": 0.944,
+      "box": [
+        572,
+        660,
+        713,
+        698
+      ]
+    },
+    {
+      "text": "000000000000 NEW 2PK IP1615PR0 TG $5.00T",
+      "confidence": 0.994,
+      "box": [
+        542,
+        696,
+        1168,
+        735
+      ]
+    },
+    {
+      "text": "1 @ $5.00",
+      "confidence": 0.919,
+      "box": [
+        571,
+        735,
+        714,
+        772
+      ]
+    },
+    {
+      "text": "014113700597 WFL CHILI NO SHLL 40 $5.00T",
+      "confidence": 0.997,
+      "box": [
+        539,
+        767,
+        1168,
+        812
+      ]
+    },
+    {
+      "text": "1 @ $5.00",
+      "confidence": 0.957,
+      "box": [
+        567,
+        807,
+        710,
+        843
+      ]
+    },
+    {
+      "text": "Subtotal $15.00",
+      "confidence": 0.998,
+      "box": [
+        535,
+        875,
+        1151,
+        922
+      ]
+    },
+    {
+      "text": "Sales Tax 8.250% $1.24",
+      "confidence": 1.0,
+      "box": [
+        533,
+        914,
+        1159,
+        961
+      ]
+    },
+    {
+      "text": "Total $16.24",
+      "confidence": 0.984,
+      "box": [
+        528,
+        987,
+        1156,
+        1029
+      ]
+    },
+    {
+      "text": "CREDIT CARD $16.24",
+      "confidence": 1.0,
+      "box": [
+        527,
+        1062,
+        1171,
+        1104
+      ]
+    },
+    {
+      "text": "Card No. [REDACTED PAYMENT NUMBER]",
+      "confidence": 0.873,
+      "box": [
+        556,
+        1099,
+        944,
+        1137
+      ]
+    },
+    {
+      "text": "Expiration Date XX/XX",
+      "confidence": 1.0,
+      "box": [
+        556,
+        1136,
+        882,
+        1174
+      ]
+    },
+    {
+      "text": "Auth. No. XXXXXX",
+      "confidence": 0.989,
+      "box": [
+        555,
+        1173,
+        807,
+        1212
+      ]
+    },
+    {
+      "text": "ENTRY METHOD: Contactless",
+      "confidence": 0.997,
+      "box": [
+        542,
+        1211,
+        925,
+        1249
+      ]
+    },
+    {
+      "text": "CHIP IND: CONTACTLESS",
+      "confidence": 0.975,
+      "box": [
+        554,
+        1248,
+        880,
+        1285
+      ]
+    },
+    {
+      "text": "AID [REDACTED PAYMENT CODE]",
+      "confidence": 0.975,
+      "box": [
+        555,
+        1285,
+        849,
+        1322
+      ]
+    },
+    {
+      "text": "APN: CREDIT CARD",
+      "confidence": 0.999,
+      "box": [
+        556,
+        1321,
+        804,
+        1359
+      ]
+    },
+    {
+      "text": "APPL: CREDIT CARD",
+      "confidence": 0.994,
+      "box": [
+        556,
+        1357,
+        801,
+        1397
+      ]
+    },
+    {
+      "text": "ARC [REDACTED PAYMENT CODE]",
+      "confidence": 0.928,
+      "box": [
+        554,
+        1392,
+        667,
+        1433
+      ]
+    },
+    {
+      "text": "Store: 09999 Reg: XX Tran: XXXXXX",
+      "confidence": 0.964,
+      "box": [
+        521,
+        1432,
+        1163,
+        1475
+      ]
+    },
+    {
+      "text": "Date: 11/16/2026 10:38:52 AM Assoc: XXXXXX",
+      "confidence": 0.983,
+      "box": [
+        518,
+        1468,
+        1160,
+        1512
+      ]
+    },
+    {
+      "text": "At Five Below, we gladly accept",
+      "confidence": 0.985,
+      "box": [
+        625,
+        1507,
+        1097,
+        1548
+      ]
+    },
+    {
+      "text": "exchanges or returns for unopened or",
+      "confidence": 1.0,
+      "box": [
+        566,
+        1544,
+        1109,
+        1586
+      ]
+    },
+    {
+      "text": "defective merchandise with",
+      "confidence": 1.0,
+      "box": [
+        653,
+        1578,
+        1051,
+        1623
+      ]
+    },
+    {
+      "text": "the original receipt!",
+      "confidence": 1.0,
+      "box": [
+        713,
+        1616,
+        1033,
+        1661
+      ]
+    },
+    {
+      "text": "Items can be returned within 90 days",
+      "confidence": 0.99,
+      "box": [
+        574,
+        1652,
+        1126,
+        1704
+      ]
+    },
+    {
+      "text": "of purchase to any Five Below location",
+      "confidence": 1.0,
+      "box": [
+        543,
+        1689,
+        1126,
+        1742
+      ]
+    },
+    {
+      "text": "for a full refund to the original",
+      "confidence": 0.995,
+      "box": [
+        602,
+        1725,
+        1107,
+        1781
+      ]
+    },
+    {
+      "text": "payment method with the original",
+      "confidence": 1.0,
+      "box": [
+        556,
+        1766,
+        1044,
+        1815
+      ]
+    },
+    {
+      "text": "receipt or online order confirmation!",
+      "confidence": 0.999,
+      "box": [
+        541,
+        1800,
+        1106,
+        1860
+      ]
+    },
+    {
+      "text": "You can exchange unopened or defective",
+      "confidence": 1.0,
+      "box": [
+        523,
+        1836,
+        1111,
+        1898
+      ]
+    },
+    {
+      "text": "products for the same item (or another",
+      "confidence": 0.999,
+      "box": [
+        535,
+        1873,
+        1125,
+        1937
+      ]
+    },
+    {
+      "text": "item of equal value) at any time with the",
+      "confidence": 0.999,
+      "box": [
+        522,
+        1909,
+        1156,
+        1979
+      ]
+    },
+    {
+      "text": "original receipt or online order",
+      "confidence": 0.999,
+      "box": [
+        595,
+        1952,
+        1093,
+        2013
+      ]
+    },
+    {
+      "text": "confirmation.",
+      "confidence": 1.0,
+      "box": [
+        747,
+        1995,
+        952,
+        2037
+      ]
+    },
+    {
+      "text": "Thank You For Shopping!",
+      "confidence": 1.0,
+      "box": [
+        638,
+        2068,
+        995,
+        2116
+      ]
+    },
+    {
+      "text": "Now Hiring! Go to FIVEBELOW.COM/CAREERs",
+      "confidence": 0.992,
+      "box": [
+        513,
+        2103,
+        1118,
+        2166
+      ]
+    },
+    {
+      "text": "[REDACTED PAYMENT NUMBER]",
+      "confidence": 1.0,
+      "box": [
+        534,
+        2298,
+        1112,
+        2367
+      ]
+    }
+  ]
+}

@@ -1,0 +1,218 @@
+{
+  "source": "Petco receipt 2026-11-16, Dell run 2026-11-17 (OCR Diagnostic job 51212b43). Faded print with back-of-receipt show-through; OCR glued noise onto 'TaxableTotal' (RL-88).",
+  "redaction": "Store number, street address, phone, register/transaction numbers, associate name, card number, auth code, AID/TVR/IAD/ARC and RRN masked.",
+  "lines": [
+    {
+      "text": "nn iio. wil ' R",
+      "confidence": 0.74
+    },
+    {
+      "text": "e",
+      "confidence": 0.5
+    },
+    {
+      "text": "上 N",
+      "confidence": 0.66
+    },
+    {
+      "text": "emuteR W",
+      "confidence": 0.45
+    },
+    {
+      "text": "uq to toorg to eeslby R",
+      "confidence": 0.69
+    },
+    {
+      "text": "nil of irighn edt sevrezer",
+      "confidence": 0.66
+    },
+    {
+      "text": "eldeliave",
+      "confidence": 0.88
+    },
+    {
+      "text": "petco titnebi",
+      "confidence": 0.91
+    },
+    {
+      "text": "alliw",
+      "confidence": 0.96
+    },
+    {
+      "text": "obnav",
+      "confidence": 0.91
+    },
+    {
+      "text": "08ratte ro ezaouq 1o toiq oseelq",
+      "confidence": 0.58
+    },
+    {
+      "text": "where the pets go ineoni",
+      "confidence": 0.85
+    },
+    {
+      "text": "bnslaminenoineqmoo",
+      "confidence": 0.81
+    },
+    {
+      "text": "ed toneo otl ossue Reotna",
+      "confidence": 0.58
+    },
+    {
+      "text": "te belqeobs ed fonn MAIN ST #XXXXX pusupsrbtewnset",
+      "confidence": 0.83
+    },
+    {
+      "text": "ab morl ayeb",
+      "confidence": 0.72
+    },
+    {
+      "text": "xo0tuo ofIneuzina agnsdoxe ho bemuter",
+      "confidence": 0.58
+    },
+    {
+      "text": "[REDACTED ADDRESS] .enoltsooletota",
+      "confidence": 0.81
+    },
+    {
+      "text": "nolioetes",
+      "confidence": 0.55
+    },
+    {
+      "text": "SAN ANTONIO, TX 99901 cteq ofo",
+      "confidence": 0.8
+    },
+    {
+      "text": "[REDACTED PHONE] senolbulove",
+      "confidence": 0.89
+    },
+    {
+      "text": "ob osalq nu ne shevle atalisa 00fize onia",
+      "confidence": 0.66
+    },
+    {
+      "text": "s18q eslb 05",
+      "confidence": 0.46
+    },
+    {
+      "text": "11/16/26 12:18PM Reg XXX Trans XXXXXX nolbulove",
+      "confidence": 0.88
+    },
+    {
+      "text": "Helped by [REDACTED NAME] nqmos el eb",
+      "confidence": 0.89
+    },
+    {
+      "text": "B2ANS time ee,ebnoit ne",
+      "confidence": 0.49
+    },
+    {
+      "text": "000266523 SOPH-30# REFILL FF A1 14.49 T",
+      "confidence": 0.97
+    },
+    {
+      "text": "uqrebo nqmoo eb enedo as in esnolbuloveb netat",
+      "confidence": 0.7
+    },
+    {
+      "text": "uieoTaxableTotal siqmoo eb sdoet plebed 14.49",
+      "confidence": 0.82
+    },
+    {
+      "text": "esbasilesreotubaugs ab noo eb ealnmina ob anqe",
+      "confidence": 0.65
+    },
+    {
+      "text": "UMeidmao in tevloveb abeuo Subtotal sebaoitsuos ebiv s.eb 14.49",
+      "confidence": 0.81
+    },
+    {
+      "text": "em eb zenolbuloveb ne",
+      "confidence": 0.81
+    },
+    {
+      "text": "pettoooteqzebnsitasn o bu Tax TX8.25% e 00r lb ald1.20",
+      "confidence": 0.67
+    },
+    {
+      "text": "OOr lob noioostaitee",
+      "confidence": 0.73
+    },
+    {
+      "text": "TOTAL 15.69",
+      "confidence": 1.0
+    },
+    {
+      "text": "CREDIT CARD 15.69",
+      "confidence": 1.0
+    },
+    {
+      "text": "2026-11-16 12:17:57 PM eq",
+      "confidence": 0.94
+    },
+    {
+      "text": "Total: USD $15.69 areeerw",
+      "confidence": 0.83
+    },
+    {
+      "text": "CREDIT CARD",
+      "confidence": 1.0
+    },
+    {
+      "text": "Entry Method: TAP emuted",
+      "confidence": 0.89
+    },
+    {
+      "text": "CARD #: [REDACTED PAYMENT NUMBER] easrloruq uoy diw baitaidse Oot son ase uoy 1",
+      "confidence": 0.86
+    },
+    {
+      "text": "Purchase - APPROVED tiw jibora eaibnedorom as bruter llut s eviedarlliw mamuteß.eeadoug to toonq diiw bruter llute jot",
+      "confidence": 0.81
+    },
+    {
+      "text": "AUTH CODE [REDACTED PAYMENT CODE] to szelbragan amuter timil of filgh ent aevieser ed llw dedo eterogioo eeote ent te eldelisva",
+      "confidence": 0.75
+    },
+    {
+      "text": "AID [REDACTED PAYMENT CODE] ko bns emutor He not besiupsrei noltsohogabi suoy nesa liw",
+      "confidence": 0.74
+    },
+    {
+      "text": "onev",
+      "confidence": 0.82
+    },
+    {
+      "text": "IAD [REDACTED PAYMENT CODE] TVR [REDACTED PAYMENT CODE] Uch",
+      "confidence": 0.85
+    },
+    {
+      "text": "ARC [REDACTED PAYMENT CODE]",
+      "confidence": 0.98
+    },
+    {
+      "text": "RRN: XXXXXX oltgnoae19.beenedoxstobenruter",
+      "confidence": 0.83
+    },
+    {
+      "text": "s'tl to sefnetsu noltostaite? oaolerota",
+      "confidence": 0.66
+    },
+    {
+      "text": "1 Item not amutormoo.aotoq of o",
+      "confidence": 0.87
+    },
+    {
+      "text": "senelbutove",
+      "confidence": 0.77
+    },
+    {
+      "text": "Ues 00t stao on 12",
+      "confidence": 0.69
+    },
+    {
+      "text": "Transaction Barcode manotdo ersqselb 0",
+      "confidence": 0.81
+    }
+  ]
+}
