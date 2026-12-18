@@ -1,87 +1,117 @@
-# TalliUpper
+<p align="center">
+  <img src="assets/talliupper_mascot.webp" alt="Talli, the coffee-cup detective" width="140">
+</p>
 
-Optional pilot: [Local AI second opinion setup and evaluation](docs/LOCAL_AI_EXPERIMENT.md).
-It compares source-backed item suggestions from a locally installed model with
-the normal parser. You can add a suggested row to the review table; nothing is
-saved until you review and save the receipt as usual.
+<h1 align="center">TalliUpper</h1>
 
-Beta testers: start with the [Beta 0.2 release notes](docs/RELEASE_NOTES_0.2.md)
-(how to install, what's new, known limitations, and how to report a misread
-receipt). Beta 0.1 notes are in [RELEASE_NOTES_0.1.md](docs/RELEASE_NOTES_0.1.md).
+<p align="center"><b>Know what you spent it <i>on</i>.</b></p>
 
-**Every purchase, understood and owned by you.**
+<p align="center">
+  <a href="https://github.com/vcampos2017/talliupper-beta/actions/workflows/tests.yml"><img src="https://github.com/vcampos2017/talliupper-beta/actions/workflows/tests.yml/badge.svg" alt="tests"></a>
+  <a href="https://github.com/vcampos2017/talliupper-beta/releases/latest"><img src="https://img.shields.io/github/v/release/vcampos2017/talliupper-beta?include_prereleases&label=beta" alt="latest beta"></a>
+  <img src="https://img.shields.io/badge/runs%20on-your%20PC-2ea44f" alt="runs on your PC">
+</p>
 
-Created by Vincent, founder of 210 Imagination Works LLC.
+TalliUpper turns a photo of a receipt into an item-by-item record of what you
+bought: eggs, ground beef, motor oil, dog food. It runs on your own computer.
+Your receipts never leave your PC.
 
-TalliUpper is a local-first Python app that turns a receipt photo into reviewed,
-searchable spending data. It recognizes the store, date, purchased items,
-quantities, prices, discounts, subtotal, tax, and total—then lets a person correct
-the result, categorize each item, and save it.
+**[⬇ Download the Windows setup file](https://github.com/vcampos2017/talliupper-beta/releases/latest)**
+(Windows 10 or 11, no Python needed) · [Setup steps](#get-started-on-windows) ·
+[Watch the 1-minute demo](https://youtu.be/ANqxiu-Cw3A)
 
-Local OCR is the default. Receipt images stay on the computer running the app; an
-OpenAI vision mode is available only as an explicit optional fallback.
+> TalliUpper is in beta. It is free for personal and household use. Please check
+> every receipt before you save it.
 
-## Mission
+## Why I built this
 
-TalliUpper's mission is to make understanding everyday spending approachable,
-lively, and trustworthy—while keeping people in control of their receipts and
-data.
+I first used Microsoft Money in the 1990s. It came with my Packard Bell Legend
+22CD, and back then every transaction had to be typed in by hand. That is where
+my wish started. I didn't just want to know that I spent $84 at the grocery
+store. I wanted to know what was in the bag.
 
-Talli is more than decoration: her reactions communicate meaningful moments such
-as working, success, uncertainty, and duplicate review. That warmth makes a
-normally tedious task more encouraging without distracting from accurate,
-professional financial records.
+Microsoft eventually discontinued Money. In the 2010s I bought Quicken: less
+typing, but still no items. Then I tried Mint, until Intuit bought it and shut
+it down. Then Rocket Money, Monarch and Copilot. They are good apps, and every
+one of them tells me *how much* I spent and *where*. None of them tells me
+*what I bought*.
 
-## Why this project exists
+Thirty years later, that question matters more than ever. Prices keep climbing,
+and a bank line that says `WALMART $142.37` can't tell you that the eggs you buy
+every two weeks went up again. The receipt can. So I built the app I have been
+wishing for since the Packard Bell.
 
-A receipt reader is not one step. It is a small document-processing pipeline:
+## What it does
 
-```mermaid
-flowchart TD
-    A["Photo or upload"] --> B["Prepare image"]
-    B --> C["Local PaddleOCR"]
-    C --> D["Rule-based receipt parser"]
-    D --> E["Review and correct"]
-    E --> F["SQLite history and CSV"]
-```
+1. **Snap or upload a receipt.** Use a phone camera, a photo, several photos of
+   one long receipt, or a PDF.
+2. **TalliUpper reads it on your PC.** It finds the store, date, every item,
+   quantity, price, discount, tax and total.
+3. **You check it and save it.** Fix anything it misread, pick categories, and
+   save. Talli, the coffee-cup detective, lets you know when something looks off.
+4. **See what you spend it on.** **Item insights** shows every time you bought
+   an item and what you paid, so you can watch prices change over time.
 
-TalliUpper keeps those stages independent, so OCR mistakes and parsing mistakes
-can be diagnosed separately. The app also exposes each parser decision in plain
-language—a useful way to learn how extraction systems work.
+It also catches duplicate receipts, exports CSV files (including a
+Quicken Simplifi format), and can ask an optional local AI for a second opinion
+on lines it wasn't sure about.
 
-## Features
+## Your receipts never leave your PC
 
-Duplicate protection blocks a second save of the same image or selected PDF page.
-Matching store (ignoring case and extra spaces), date, currency, and total triggers
-a possible-duplicate warning, including for manual entries or different photos.
-Confirm that it is a separate purchase to save another record. Missing store/date
-details cannot support this comparison. Existing duplicate records are retained.
+Receipts say a lot about you: what you eat, what medicine you take, where you
+shop. Many receipt apps upload them to a server you don't control. TalliUpper
+doesn't.
 
-- browser camera capture or JPG, PNG, WebP, HEIC, HEIF, and PDF upload;
-- ordered multi-image local scans for long receipts that require several photos;
-- editable UPC/SKU product codes when printed beside an item;
-- CPU-based local OCR with PaddleOCR (PP-OCR) models;
-- transparent Python rules for merchants, dates, items, quantities, prices,
-  discounts, subtotal, tax, and total;
-- editable human-review screen with arithmetic warnings;
-- item-level expense categories, including Uncategorized and reusable custom
-  categories;
-- local SQLite history with itemized, receipt-summary, and beta personal-finance
-  CSV exports;
-- extraction-method tracking (`local-paddleocr`, `openai-vision`, or `manual`);
-- synthetic receipt and expected output for safe demonstrations;
-- unit tests plus GitHub Actions CI for Python 3.11 and 3.12;
-- optional OpenAI vision fallback for difficult layouts.
+- Receipts are read with OCR (text recognition) **on your computer**.
+- Your records are saved in a database **on your computer**.
+- No account and no sign-up. Usage stats are off unless you turn them on.
+- The optional AI second opinion runs on your own machine, through
+  [Ollama](https://ollama.com/). A cloud reading mode exists only if you turn it
+  on and bring your own key.
 
-When one receipt needs several photos, select all of them in top-to-bottom order. TalliUpper previews every selected image and local OCR reads them as one document. Do not combine images from separate purchases in one scan. Multi-image cloud vision is intentionally disabled for now.
+Read the full [privacy policy](https://talliupper.com/privacy.html).
 
-PDF uploads are rendered locally for OCR. For a multi-page PDF, choose the page
-to preview, read, review, and save; each page is handled separately. Password-
-protected or unreadable PDFs display an error. The saved source name includes
-the selected page. Restart the Windows launcher after updating to install the
-PDF rendering dependency.
+## How I learned to build it
 
-## Quick start on Windows
+I wrote my first programs in BASIC on an Apple II in 7th or 8th grade, and
+more BASIC on a TRS-80 as a high school junior. In the 2000s I took a Visual
+Basic class as an undergrad, which showed me that a window full of buttons could
+actually do something useful. In the 2010s I learned C# for a certificate.
+TalliUpper is written in Python, because that is where today's text-recognition
+and AI tools live, so I learned that too.
+
+Every step taught me the same thing: the best way to learn a language is to
+build something you need.
+
+## How AI helps me
+
+I build TalliUpper on my own, and AI is a big part of how one person can ship
+an app like this. I started with ChatGPT and moved to Claude, which now helps
+me write code, write tests and track down bugs. I decide what gets built, I review every
+change, and I test it on my own receipts before it goes out.
+
+AI also helps inside the app. When the text recognition isn't sure about a line,
+a small AI model running on your own PC can suggest a fix. You decide whether to
+accept it, and nothing is sent anywhere.
+
+## About me
+
+I'm Vincent, and I make TalliUpper under 210 Imagination Works LLC in Texas.
+I build software no matter what I'm doing, because I enjoy it. You can reach me at [talliupper.com](https://talliupper.com).
+
+## Is it free?
+
+Yes, during the beta, for personal and household use under the
+[TalliUpper Personal Use License](LICENSE). A paid version, with extras for
+small businesses and landlords, is planned for later. Business use needs
+written permission for now.
+
+I also enjoy coffee. As you may have guessed, Talli, the app's mascot, is a
+coffee cup. If you'd like to help support TalliUpper, you can
+[buy me a cup of coffee](https://buymeacoffee.com/talliupper) ☕, and telling a
+friend about it helps just as much.
+
+## Get started on Windows
 
 Use the Windows setup file. You don't need Python, PowerShell or Git.
 
@@ -107,7 +137,38 @@ before, its receipts don't move over by themselves; the
 explain how to copy them. More about the installer:
 [docs/WINDOWS_INSTALLER.md](docs/WINDOWS_INSTALLER.md).
 
-### Run from a Git copy instead
+## Report a misread receipt
+
+Receipts are messy, and every store prints them differently. If TalliUpper
+misreads one, please tell me. The
+[release notes](docs/RELEASE_NOTES_0.2.md#reporting-a-misread-receipt) explain
+what to send. Real receipts that were once misread become tests, so the same
+mistake doesn't come back.
+
+---
+
+# For developers
+
+TalliUpper is a local-first Python and Streamlit app. A receipt reader is not
+one step. It is a small document-processing pipeline:
+
+```mermaid
+flowchart TD
+    A["Photo or upload"] --> B["Prepare image"]
+    B --> C["Local PaddleOCR"]
+    C --> D["Rule-based receipt parser"]
+    D --> E["Review and correct"]
+    E --> F["SQLite history and CSV"]
+```
+
+TalliUpper keeps those stages independent, so OCR mistakes and parsing
+mistakes can be diagnosed separately. The app also explains each parser decision
+in plain language.
+
+Optional pilot: [Local AI second opinion setup and evaluation](docs/LOCAL_AI_EXPERIMENT.md).
+Beta 0.1 notes are in [RELEASE_NOTES_0.1.md](docs/RELEASE_NOTES_0.1.md).
+
+## Run from a Git copy (developers, Mac, Linux, phone)
 
 A Git copy is for developers, Mac and Linux, and for opening TalliUpper from
 a phone (the installed copy only answers on its own computer). It runs at
