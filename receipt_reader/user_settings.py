@@ -21,6 +21,12 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "local_llm_auto_run": False,
     # Folder for the Store-Date-Time named copies. Empty means the default.
     "named_copy_folder": "",
+    # RL-114: read receipts dropped into Talli's Case Files folder by itself.
+    "case_files_enabled": True,
+    # Folder TalliUpper watches for new receipts. Empty means the default.
+    "case_files_folder": "",
+    # RL-130: folder for standardized test reports. Empty means the default.
+    "test_report_folder": "",
 }
 
 
@@ -28,6 +34,12 @@ def default_named_copy_folder() -> Path:
     """Documents\\TalliUpper Receipts in the user's home folder."""
 
     return Path.home() / "Documents" / "TalliUpper Receipts"
+
+
+def default_case_files_folder() -> Path:
+    """Documents\\TalliUpper Case Files in the user's home folder (RL-114)."""
+
+    return Path.home() / "Documents" / "TalliUpper Case Files"
 
 
 def load_settings(data_dir: str | Path) -> dict[str, Any]:

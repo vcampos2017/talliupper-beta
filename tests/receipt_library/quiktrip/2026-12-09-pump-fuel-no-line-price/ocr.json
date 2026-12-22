@@ -1,0 +1,33 @@
+{
+  "source": "TalliUpper OCR Diagnostic JSON (PaddleOCR PP-OCRv5)",
+  "redaction": "TalliUpper best-effort redaction, plus account number masked by hand; confidences rounded (2026-12-12).",
+  "lines": [
+    {"text": "QUIKTRIP #01234", "confidence": 0.991, "box": [810, 615, 1174, 664]},
+    {"text": "[REDACTED ADDRESS]", "confidence": 0.999, "box": [783, 661, 1220, 715]},
+    {"text": "San Antonio,", "confidence": 1.0, "box": [853, 713, 1143, 762]},
+    {"text": "TX 78200", "confidence": 1.0, "box": [900, 761, 1101, 806]},
+    {"text": "Date: 12/09/26", "confidence": 1.0, "box": [754, 805, 1241, 856]},
+    {"text": "Time: 07:55AM", "confidence": 1.0, "box": [752, 853, 1240, 901]},
+    {"text": "Auth [REDACTED PAYMENT CODE]", "confidence": 1.0, "box": [751, 900, 1240, 946]},
+    {"text": "CREDIT CARD", "confidence": 1.0, "box": [993, 954, 1240, 994]},
+    {"text": "Entry:Contactless", "confidence": 1.0, "box": [749, 997, 1170, 1043]},
+    {"text": "APP:CREDIT CARD", "confidence": 1.0, "box": [750, 1047, 1095, 1088]},
+    {"text": "Mode:Issuer", "confidence": 1.0, "box": [746, 1095, 1020, 1137]},
+    {"text": "AID [REDACTED PAYMENT CODE]", "confidence": 0.997, "box": [746, 1144, 1191, 1183]},
+    {"text": "TVR [REDACTED PAYMENT CODE]", "confidence": 0.999, "box": [743, 1191, 1090, 1231]},
+    {"text": "TSI [REDACTED PAYMENT CODE]", "confidence": 1.0, "box": [741, 1239, 948, 1280]},
+    {"text": "IAD [REDACTED PAYMENT CODE]", "confidence": 0.999, "box": [744, 1288, 1240, 1329]},
+    {"text": "[REDACTED PAYMENT NUMBER]", "confidence": 0.993, "box": [840, 1338, 1241, 1379]},
+    {"text": "0OFF", "confidence": 0.838, "box": [839, 1386, 944, 1432]},
+    {"text": "Acct #", "confidence": 0.995, "box": [734, 1490, 896, 1534]},
+    {"text": "[REDACTED PAYMENT NUMBER]", "confidence": 0.657, "box": [728, 1535, 1146, 1583]},
+    {"text": "Pump Gallons Price", "confidence": 1.0, "box": [723, 1644, 1248, 1703]},
+    {"text": "2 11.655 $ 2.919", "confidence": 0.995, "box": [776, 1695, 1249, 1750]},
+    {"text": "Product: UNLEADED", "confidence": 1.0, "box": [724, 1751, 1200, 1807]},
+    {"text": "Total: $34.02", "confidence": 1.0, "box": [715, 1914, 1258, 1978]},
+    {"text": "Thank You for", "confidence": 1.0, "box": [793, 2032, 1153, 2090]},
+    {"text": "Shopping QuikTrip!", "confidence": 0.998, "box": [738, 2082, 1233, 2162]},
+    {"text": "Please Come Back", "confidence": 1.0, "box": [763, 2146, 1205, 2208]},
+    {"text": "Again!!", "confidence": 0.998, "box": [871, 2203, 1068, 2271]}
+  ]
+}

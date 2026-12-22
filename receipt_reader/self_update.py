@@ -151,6 +151,16 @@ def update_started(project_dir: str | Path, launched_at: float, timeout: float =
         time.sleep(poll)
 
 
+# Printed by Update-TalliUpper.ps1 when another run holds logs/update.lock.
+ALREADY_RUNNING_MARKER = "ALREADY RUNNING:"
+
+
+def update_already_running(project_dir: str | Path) -> bool:
+    """True if the last launch exited because another update was in progress."""
+
+    return ALREADY_RUNNING_MARKER in read_launch_output(project_dir)
+
+
 def read_launch_output(project_dir: str | Path, limit: int = 2000) -> str:
     try:
         raw = (Path(project_dir) / LAUNCH_LOG).read_bytes()

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import importlib.util
 import io
 import json
 import math
@@ -12,7 +13,7 @@ import os
 import sqlite3
 import time
 from dataclasses import asdict
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 
@@ -55,17 +56,44 @@ from receipt_reader.database import (
     update_receipt,
     update_receipt_details,
 )
+from receipt_reader.duplicate_cleanup import (
+    dismiss_duplicate_group,
+    find_duplicate_groups,
+    list_marked_duplicates,
+    mark_duplicate,
+    unmark_duplicate,
+)
 from receipt_reader.extractor import DEFAULT_MODEL, ReceiptExtractionError, extract_receipt
-from receipt_reader.image_utils import InvalidImageError, prepare_receipt_image
+from receipt_reader.case_files import (
+    ALREADY_SAVED_FOLDER,
+    COULD_NOT_READ_FOLDER,
+    READ_FOLDER,
+    add_files_to_case_files,
+    case_files_counts,
+    get_case_files_watcher,
+)
+from receipt_reader.image_utils import (
+    InvalidImageError,
+    prepare_receipt_image,
+    prepared_pages_hash,
+)
 from receipt_reader.jobs import (
     ACTIVE_JOB_STATUSES,
+    ORIGIN_CASE_FILES,
+    ORIGIN_REPROCESS,
     create_local_receipt_job,
+    discard_receipt_job,
     finish_receipt_job,
     get_receipt_job,
     get_receipt_job_result,
     get_receipt_job_sources,
     get_receipt_job_diagnostic,
+    get_job_ai_opinion,
     initialize_receipt_jobs,
+    list_unfinished_receipt_jobs,
+    count_unfinished_receipt_jobs,
+    discard_unfinished_receipt_jobs,
+    save_job_ai_opinion,
     submit_local_receipt_job,
 )
 from receipt_reader.ocr_recovery import (
@@ -75,17 +103,27 @@ from receipt_reader.ocr_recovery import (
     split_product_code,
 )
 from receipt_reader.pdf_utils import pdf_page_count, render_pdf_page
+from receipt_reader.reprocess import (
+    ReprocessError,
+    compare_with_saved,
+    reprocess_target_id,
+    reprocess_unavailable_reason,
+    start_reprocess_job,
+)
 from receipt_reader.local_ocr import LocalOcrError
 from receipt_reader.local_llm import (
     LOCAL_MODELS,
     EvidenceItem,
     LocalLlmError,
     is_still_source_backed,
+    preview_from_dict,
+    preview_to_dict,
     review_row_from_suggestion,
     suggest_items_locally,
     suggestion_key,
 )
 from receipt_reader.second_opinion import (
+    LOW_CONFIDENCE_CUTOFF,
     second_opinion_reasons,
     select_uncertain_lines,
 )
@@ -116,16 +154,33 @@ from receipt_reader.review_report import (
 )
 from receipt_reader.saved_pdf import build_saved_receipt_pdf, saved_receipt_pdf_filename
 from receipt_reader.source_preview import receipt_source_previews
+from receipt_reader.upload_order import receipt_upload_order
 from receipt_reader.walmart_invoice import printed_order_savings
+from receipt_reader.test_report import (
+    RESULT_CHOICES,
+    ReportSection,
+    TestReport,
+    app_version_info,
+    default_test_report_folder,
+    device_from_user_agent,
+    environment_info,
+    hide_home_folder,
+    month_folder,
+    package_versions,
+    save_report,
+    table_rows,
+)
 from receipt_reader.self_update import (
     check_for_updates,
     launch_update,
     read_last_update,
     read_launch_output,
+    update_already_running,
     update_started,
     update_tab_enabled,
 )
 from receipt_reader.user_settings import (
+    default_case_files_folder,
     default_named_copy_folder,
     load_settings,
     printed_receipt_time,
@@ -492,6 +547,8 @@ def run_local_ai_second_opinion(
                 on_progress=lambda message: terminal_status("LOCAL AI", message),
             )
         st.session_state.local_llm_preview = (preview_id, preview)
+        st.session_state.pop("local_llm_restored", None)
+        remember_local_ai_opinion(preview_id, preview)
         terminal_status(
             "LOCAL AI",
             f"Finished in {preview.elapsed_seconds:.1f}s; "
@@ -501,6 +558,62 @@ def run_local_ai_second_opinion(
     except LocalLlmError as exc:
         terminal_status("LOCAL AI", "Unavailable; normal receipt review remains active.")
         st.warning(str(exc))
+
+
+def remember_local_ai_opinion(preview_id: tuple[str, str, str], preview) -> None:
+    """Keep the answer with the open review's job, so a reload or Resume
+    shows it again without asking the model a second time (RL-122)."""
+
+    job_id = str(st.query_params.get("job") or "")
+    if not job_id:
+        return
+    try:
+        save_job_ai_opinion(
+            DATABASE_PATH,
+            job_id,
+            {
+                "ocr_hash": preview_id[1],
+                "model": preview_id[2],
+                "saved_at": datetime.now().isoformat(timespec="seconds"),
+                "preview": preview_to_dict(preview),
+            },
+        )
+    except (OSError, sqlite3.Error) as exc:
+        terminal_status("LOCAL AI", f"Could not keep the second opinion with the review: {exc}")
+
+
+def restore_local_ai_opinion(version: object, ocr_hash: str) -> None:
+    """Show a second opinion kept with this review's job again (RL-122).
+
+    Rows the reviewer had added are not marked as added, because table edits
+    made before a reload are not kept; they can be added again.
+    """
+
+    existing = st.session_state.get("local_llm_preview")
+    if existing and tuple(existing[0][:2]) == (str(version), ocr_hash):
+        return
+    job_id = str(st.query_params.get("job") or "")
+    if not job_id:
+        return
+    try:
+        stored = get_job_ai_opinion(DATABASE_PATH, job_id)
+    except (OSError, sqlite3.Error):
+        return
+    if not stored or stored.get("ocr_hash") != ocr_hash:
+        return
+    model = str(stored.get("model") or "")
+    if model not in LOCAL_MODELS:
+        return
+    try:
+        preview = preview_from_dict(stored["preview"])
+    except (KeyError, TypeError, ValueError, ArithmeticError):
+        return
+    if "local_llm_model" not in st.session_state:
+        st.session_state.local_llm_model = model
+    st.session_state.local_llm_preview = ((str(version), ocr_hash, model), preview)
+    st.session_state.pop("local_llm_added", None)
+    st.session_state.local_llm_restored = str(stored.get("saved_at") or "")
+    terminal_status("LOCAL AI", f"{job_id[:8]} | Earlier second opinion shown again.")
 
 
 def render_local_ai_preview(active: dict, version: object) -> list[EvidenceItem]:
@@ -519,6 +632,7 @@ def render_local_ai_preview(active: dict, version: object) -> list[EvidenceItem]
     if not ocr_text.strip():
         return []
     ocr_hash = hashlib.sha256(ocr_text.encode("utf-8")).hexdigest()
+    restore_local_ai_opinion(version, ocr_hash)
     model = st.session_state.get("local_llm_model") or LOCAL_MODELS[0]
     if model not in LOCAL_MODELS:
         model = LOCAL_MODELS[0]
@@ -581,6 +695,13 @@ def render_local_ai_preview(active: dict, version: object) -> list[EvidenceItem]
         if not saved_preview or saved_preview[0] != preview_id:
             return []
         preview = saved_preview[1]
+        restored_at = st.session_state.get("local_llm_restored")
+        if restored_at is not None:
+            when = restored_at.replace("T", " ")[:16] if restored_at else "earlier"
+            st.info(
+                f"Second opinion from {when}, kept with this review. "
+                "Select Get local AI second opinion to ask again."
+            )
         parser_items = active.get("items", [])
         parser_sum = sum(
             (Decimal(str(item.get("line_total") or 0)) for item in parser_items),
@@ -743,6 +864,7 @@ def set_active_receipt(
 ) -> None:
     st.session_state.pop("local_llm_preview", None)
     st.session_state.pop("local_llm_added", None)
+    st.session_state.pop("local_llm_restored", None)
     # OCR lines the reviewer already added, so later ones keep printed order.
     # Row edits on the same receipt keep the list; a new reading resets it.
     if recovered_source_lines is None:
@@ -788,6 +910,131 @@ def remember_setting(key: str) -> None:
         terminal_status("WARNING", f"Could not remember setting {key}: {exc}")
 
 
+def case_files_folder() -> Path:
+    chosen = str(st.session_state.get("case_files_folder") or "").strip()
+    return Path(chosen).expanduser() if chosen else default_case_files_folder()
+
+
+def case_files_available() -> bool:
+    """Talli's Case Files needs local OCR on this computer (RL-114).
+
+    TALLIUPPER_CASE_FILES=0 turns the folder watcher off (used by tests);
+    =1 turns it on even where local OCR is not installed.
+    """
+
+    switch = os.getenv("TALLIUPPER_CASE_FILES", "").strip()
+    if switch in {"0", "1"}:
+        return switch == "1"
+    return importlib.util.find_spec("paddleocr") is not None
+
+
+def sync_case_files_watcher(language: str) -> None:
+    """Start the one background folder watcher and pass it the settings.
+
+    The watcher belongs to the TalliUpper server, not to this browser tab:
+    it keeps checking the folder after the page is closed.
+    """
+
+    if not case_files_available():
+        return
+    # Use the remembered settings, not this tab's copy, so an older tab
+    # can't switch the shared watcher back to a previous choice.
+    saved = load_settings(DATA_DIR)
+    chosen = str(saved.get("case_files_folder") or "").strip()
+    watcher = get_case_files_watcher(DATABASE_PATH)
+    watcher.configure(
+        folder=Path(chosen).expanduser() if chosen else default_case_files_folder(),
+        enabled=bool(saved.get("case_files_enabled", True)),
+        language=language,
+    )
+    watcher.start()
+
+
+def local_time_label(iso_text: str | None) -> str:
+    if not iso_text:
+        return ""
+    try:
+        moment = datetime.fromisoformat(iso_text).astimezone()
+    except ValueError:
+        return ""
+    return moment.strftime("%I:%M %p").lstrip("0")
+
+
+@st.fragment(run_every="15s")
+def render_case_files_status() -> None:
+    """One line: how many Case Files receipts are waiting (RL-114)."""
+
+    watcher = get_case_files_watcher(DATABASE_PATH)
+    status = watcher.status
+    if not status.enabled:
+        return
+    try:
+        counts = case_files_counts(DATABASE_PATH)
+    except sqlite3.Error as exc:
+        terminal_status("WARNING", f"Could not count Case Files receipts: {exc}")
+        return
+    parts = [f"**Talli's Case Files:** {counts['review']} waiting for review"]
+    if counts["reading"]:
+        parts.append(f"{counts['reading']} being read")
+    checked = local_time_label(status.last_check)
+    if checked:
+        parts.append(f"last checked {checked}")
+    st.caption(" · ".join(parts) + f"  \nFolder: `{status.folder}`")
+    if status.last_error:
+        st.warning(f"Talli's Case Files folder could not be checked: {status.last_error}")
+    result = status.last_result
+    if result is not None and result.could_not_read:
+        st.caption(
+            f"Could not read: {', '.join(result.could_not_read)}. They are in the "
+            f"'{COULD_NOT_READ_FOLDER}' folder; fix or replace them and move them "
+            "back to try again."
+        )
+    if result is not None and result.already_saved:
+        st.caption(
+            f"Already saved, not read again: {', '.join(result.already_saved)} "
+            f"(moved to '{ALREADY_SAVED_FOLDER}')."
+        )
+
+
+def render_add_to_case_files() -> None:
+    """Drop photos into the Case Files folder without waiting (RL-114)."""
+
+    with st.expander("Add to Talli's Case Files (read later)"):
+        st.caption(
+            "Talli reads these in the background on this computer. Each file is "
+            "one receipt. They appear under Unfinished receipts, ready to review."
+        )
+        revision = st.session_state.get("case_files_upload_revision", 0)
+        files = st.file_uploader(
+            "Receipt photos or PDFs",
+            type=["jpg", "jpeg", "png", "webp", "heic", "heif", "pdf"],
+            accept_multiple_files=True,
+            key=f"case_files_upload_{revision}",
+        )
+        notice = st.session_state.pop("case_files_add_notice", None)
+        if notice:
+            st.success(notice)
+        if st.button("Add to Case Files", disabled=not files, key="add_to_case_files"):
+            try:
+                written = add_files_to_case_files(
+                    case_files_folder(),
+                    [(item.name, item.getvalue()) for item in files or []],
+                )
+            except (OSError, InvalidImageError) as exc:
+                st.error(f"Could not add to Talli's Case Files: {exc}")
+                return
+            get_case_files_watcher(DATABASE_PATH).check_now(
+                ready={str(path) for path in written}
+            )
+            st.session_state.case_files_upload_revision = revision + 1
+            st.session_state.case_files_add_notice = (
+                f"Added {len(written)} receipt{'s' if len(written) != 1 else ''} "
+                "to Talli's Case Files."
+            )
+            terminal_status("CASEFILES", f"{len(written)} file(s) added from the page.")
+            st.rerun()
+
+
 def named_copy_folder() -> Path:
     chosen = str(st.session_state.get("named_copy_folder") or "").strip()
     return Path(chosen).expanduser() if chosen else default_named_copy_folder()
@@ -817,11 +1064,70 @@ def clear_current_receipt() -> None:
         "receipt_update_notice",
         "local_llm_preview",
         "local_llm_added",
+        "local_llm_restored",
     ):
         st.session_state.pop(key, None)
     st.session_state.receipt_uploader_revision = preserved_revision
     if "job" in st.query_params:
+        discarded_job_id = str(st.query_params.get("job") or "")
+        if discarded_job_id:
+            try:
+                # RL-107: the server copy of the upload is no longer needed.
+                discard_receipt_job(DATABASE_PATH, discarded_job_id)
+            except sqlite3.Error as exc:
+                terminal_status(
+                    "WARNING",
+                    f"{discarded_job_id[:8]} | Review cleared, but its stored "
+                    f"upload could not be deleted: {exc}",
+                )
         del st.query_params["job"]
+
+
+def render_discard_review_button(key: str, saved_reference: str | None = None) -> None:
+    """Step 5 Discard: throw away this review without saving or updating.
+
+    The saved receipt (if any) is never touched; the in-progress review, its
+    stored upload and its Unfinished receipts entry are removed. A review that
+    was never saved asks once before it is thrown away.
+    """
+
+    if saved_reference:
+        caption = f"Discard throws away this reading. {saved_reference} stays as it was."
+        notice = f"Review discarded. {saved_reference} was not changed."
+    else:
+        caption = (
+            "Discard throws away this review without saving it. Nothing is added "
+            "to Saved receipts."
+        )
+        notice = "Review discarded. Nothing was saved."
+    confirm_key = f"confirm_discard_review_{key}"
+    if saved_reference is None and st.session_state.get(confirm_key):
+        st.warning(
+            "Discard this review? The items and amounts you checked will be lost "
+            "and the receipt will have to be read again."
+        )
+        yes_col, no_col = st.columns(2)
+        with yes_col:
+            if st.button("Yes, discard", key=f"{confirm_key}_yes", width="stretch"):
+                st.session_state.pop(confirm_key, None)
+                clear_current_receipt()
+                st.session_state["discard_review_notice"] = notice
+                terminal_status("DISCARD", "Unsaved review discarded from step 5.")
+                st.rerun()
+        with no_col:
+            if st.button("Keep reviewing", key=f"{confirm_key}_no", width="stretch"):
+                st.session_state.pop(confirm_key, None)
+                st.rerun()
+        return
+    if st.button("Discard this review", key=f"discard_review_{key}", width="stretch"):
+        if saved_reference is None:
+            st.session_state[confirm_key] = True
+            st.rerun()
+        clear_current_receipt()
+        st.session_state["discard_review_notice"] = notice
+        terminal_status("DISCARD", f"Review discarded; {saved_reference} unchanged.")
+        st.rerun()
+    st.caption(caption)
 
 
 # Session keys the Saved receipts page creates for one receipt. Each one ends
@@ -860,6 +1166,210 @@ def forget_deleted_receipt(receipt_id: int) -> None:
             if remainder == suffix or remainder.startswith(f"{suffix}_"):
                 st.session_state.pop(key, None)
                 break
+
+
+def _duplicate_photo(receipt_id: int) -> bytes | None:
+    """Return the first verified image original of a receipt, if any."""
+
+    for source in list_receipt_sources(
+        DATABASE_PATH, int(receipt_id), source_archive_dir=SOURCE_ARCHIVE_DIR
+    ):
+        if not (source["exists"] and source["checksum_ok"]):
+            continue
+        try:
+            metadata, data = read_receipt_source(
+                DATABASE_PATH, int(source["id"]), source_archive_dir=SOURCE_ARCHIVE_DIR
+            )
+        except ValueError:
+            continue
+        if metadata["media_type"] in {"image/jpeg", "image/png", "image/webp"}:
+            return data
+    return None
+
+
+def _duplicate_label(receipt: dict) -> str:
+    total = receipt["total"]
+    total_text = "no total" if total is None else f"{receipt['currency']} {total:,.2f}"
+    return (
+        f"{receipt['reference']} — {receipt['store']} — "
+        f"{receipt['date'] or 'date unknown'} — {total_text} — "
+        f"{receipt['items']} item(s)"
+    )
+
+
+def render_duplicate_cleanup() -> None:
+    """Saved receipts > Clean up duplicates (RL-116).
+
+    Finds likely duplicate saved receipts and lets the user mark them (kept,
+    but left out of totals and exports), dismiss them, or delete them after an
+    explicit confirmation. Nothing changes without a button press.
+    """
+
+    with st.expander("Clean up duplicates"):
+        st.caption(
+            "Talli looks for saved receipts that seem to be the same purchase. "
+            "For each group, choose the receipt to keep. A receipt marked as a "
+            "duplicate stays saved but is left out of totals, item insights and "
+            "exports. Nothing is deleted unless you confirm it."
+        )
+        if st.session_state.get("duplicate_cleanup_notice"):
+            st.success(st.session_state.pop("duplicate_cleanup_notice"))
+        if st.button("Scan for duplicates", key="scan_for_duplicates"):
+            st.session_state["duplicate_scan_requested"] = True
+        if st.session_state.get("duplicate_scan_requested"):
+            groups = find_duplicate_groups(DATABASE_PATH)
+            if not groups:
+                st.success("No likely duplicates found.")
+            else:
+                st.info(
+                    f"Found {len(groups)} group(s) to check. Compare them with the "
+                    "original photos before you decide. Consider downloading a full "
+                    "backup (below) before deleting anything."
+                )
+                show_photos = st.toggle(
+                    "Show photos", key="duplicate_show_photos",
+                    help="Loads each receipt's original photo for comparison.",
+                )
+            for number, group in enumerate(groups, start=1):
+                ids = [receipt["id"] for receipt in group["receipts"]]
+                group_key = f"{group['level']}_{'_'.join(str(i) for i in ids)}"
+                by_id = {receipt["id"]: receipt for receipt in group["receipts"]}
+                st.markdown(f"**Group {number}: {group['reason']}**")
+                if show_photos:
+                    photo_columns = st.columns(len(ids))
+                    for column, receipt_id in zip(photo_columns, ids):
+                        with column:
+                            photo = _duplicate_photo(receipt_id)
+                            if photo:
+                                st.image(photo, caption=by_id[receipt_id]["reference"], width="stretch")
+                            else:
+                                st.caption(f"{by_id[receipt_id]['reference']}: no photo")
+                keep_id = st.radio(
+                    "Keep which receipt?",
+                    ids,
+                    index=ids.index(group["suggested_keep"]),
+                    format_func=lambda value, by_id=by_id, suggested=group["suggested_keep"]: (
+                        _duplicate_label(by_id[value])
+                        + ("  (suggested)" if value == suggested else "")
+                    ),
+                    key=f"duplicate_keep_{group_key}",
+                )
+                others = [receipt_id for receipt_id in ids if receipt_id != keep_id]
+                other_refs = ", ".join(by_id[i]["reference"] for i in others)
+                mark_column, dismiss_column = st.columns(2)
+                with mark_column:
+                    if st.button(
+                        f"Mark {other_refs} as duplicate",
+                        key=f"duplicate_mark_{group_key}",
+                        type="primary",
+                        width="stretch",
+                    ):
+                        try:
+                            for receipt_id in others:
+                                mark_duplicate(DATABASE_PATH, receipt_id, keep_id)
+                            st.session_state["duplicate_cleanup_notice"] = (
+                                f"Marked {other_refs} as duplicate of "
+                                f"{by_id[keep_id]['reference']}. They no longer count "
+                                "in totals or exports."
+                            )
+                            st.rerun()
+                        except ValueError as exc:
+                            st.error(str(exc))
+                with dismiss_column:
+                    if st.button(
+                        "Not duplicates",
+                        key=f"duplicate_dismiss_{group_key}",
+                        width="stretch",
+                        help="These are separate purchases. Talli will not suggest this group again.",
+                    ):
+                        dismiss_duplicate_group(DATABASE_PATH, ids)
+                        st.session_state["duplicate_cleanup_notice"] = (
+                            "Got it. Talli will not suggest "
+                            + ", ".join(by_id[i]["reference"] for i in ids)
+                            + " as duplicates again."
+                        )
+                        st.rerun()
+                confirm_delete = st.checkbox(
+                    f"I understand and want to permanently delete {other_refs} "
+                    "with its item rows and original files",
+                    key=f"duplicate_confirm_delete_{group_key}",
+                )
+                if st.button(
+                    f"Delete {other_refs}",
+                    key=f"duplicate_delete_{group_key}",
+                    disabled=not confirm_delete,
+                    width="stretch",
+                ):
+                    deleted_refs = []
+                    try:
+                        for receipt_id in others:
+                            deleted = delete_receipt(
+                                DATABASE_PATH,
+                                receipt_id,
+                                source_archive_dir=SOURCE_ARCHIVE_DIR,
+                            )
+                            forget_deleted_receipt(receipt_id)
+                            deleted_refs.append(by_id[receipt_id]["reference"])
+                            if deleted["source_cleanup_warning"]:
+                                st.warning(deleted["source_cleanup_warning"])
+                        if st.session_state.get("saved_receipt_selector") in others:
+                            st.session_state["saved_receipt_selector"] = keep_id
+                        st.session_state["duplicate_cleanup_notice"] = (
+                            f"Deleted {', '.join(deleted_refs)}. Kept "
+                            f"{by_id[keep_id]['reference']}."
+                        )
+                        st.rerun()
+                    except ValueError as exc:
+                        st.error(str(exc))
+                st.divider()
+
+        marked = list_marked_duplicates(DATABASE_PATH)
+        if marked:
+            st.markdown(f"**Marked as duplicates ({len(marked)})**")
+            st.caption(
+                "These receipts are kept but left out of totals, item insights and "
+                "exports. Unmark one to count it again."
+            )
+            st.dataframe(
+                pd.DataFrame(
+                    [
+                        {
+                            "Reference": row["reference"],
+                            "Duplicate of": row["duplicate_of_reference"],
+                            "Store": row["store"],
+                            "Date": row["date"],
+                            "Total": row["total"],
+                            "Items": row["items"],
+                        }
+                        for row in marked
+                    ]
+                ),
+                hide_index=True,
+                width="stretch",
+                column_config={
+                    "Total": st.column_config.NumberColumn("Total", format="$%.2f")
+                },
+            )
+            marked_by_id = {row["id"]: row for row in marked}
+            unmark_id = st.selectbox(
+                "Receipt to count again",
+                list(marked_by_id),
+                format_func=lambda value: (
+                    f"{marked_by_id[value]['reference']} (duplicate of "
+                    f"{marked_by_id[value]['duplicate_of_reference']})"
+                ),
+                key="duplicate_unmark_selector",
+            )
+            if st.button("Unmark duplicate", key="duplicate_unmark_button"):
+                try:
+                    unmark_duplicate(DATABASE_PATH, unmark_id)
+                    st.session_state["duplicate_cleanup_notice"] = (
+                        f"{marked_by_id[unmark_id]['reference']} counts again in "
+                        "totals and exports."
+                    )
+                    st.rerun()
+                except ValueError as exc:
+                    st.error(str(exc))
 
 
 def current_receipt_source_changed(
@@ -934,6 +1444,145 @@ def render_original_receipt_viewer(*, key: str) -> None:
                 st.image(preview_data, caption=caption, width=450)
 
 
+def render_kept_receipt_preview() -> None:
+    """Show the in-progress review's receipt when the uploader is empty (RL-107).
+
+    After a phone sits idle, the browser reconnects and the file picker comes
+    back empty, but the review is restored from the copy kept on this computer.
+    Showing that copy here keeps the photo beside the review without asking
+    the user to upload or read the receipt again.
+    """
+
+    if not st.session_state.get("active_receipt"):
+        return
+    source_files = list(st.session_state.get("active_source_files") or [])
+    if not source_files:
+        return
+    shown = 0
+    for source in source_files:
+        try:
+            previews = cached_receipt_source_previews(source)
+        except (InvalidImageError, OSError, ValueError) as exc:
+            st.error(f"Receipt image could not be displayed: {exc}")
+            continue
+        for preview_data, caption in previews:
+            shown += 1
+            st.image(
+                preview_data,
+                caption=f"Receipt being reviewed: {caption}",
+                width=450,
+            )
+    if shown:
+        st.caption(
+            "This is the receipt you are reviewing, kept on this computer. "
+            "No need to upload it again."
+        )
+
+
+def unfinished_receipt_label(job: dict[str, object]) -> str:
+    """Describe an unfinished review so the user can recognize it."""
+
+    parts = [str(job.get("store_name") or "").strip() or "Store not read yet"]
+    if job.get("origin") == ORIGIN_CASE_FILES:
+        parts.insert(0, "From Case Files")
+    if job.get("origin") == ORIGIN_REPROCESS:
+        parts.insert(0, "Reprocessing a saved receipt")
+    if job.get("transaction_date"):
+        parts.append(str(job["transaction_date"]))
+    total = job.get("total")
+    if isinstance(total, (int, float)):
+        parts.append(f"${total:,.2f}")
+    started = str(job.get("created_at") or "")
+    try:
+        started_local = datetime.fromisoformat(started).astimezone()
+        parts.append(
+            "started " + started_local.strftime("%b %d, %I:%M %p").replace(" 0", " ")
+        )
+    except ValueError:
+        pass
+    return " · ".join(parts)
+
+
+def render_unfinished_receipts() -> None:
+    """Offer reviews left open on any device, e.g. after Safari dropped the tab.
+
+    The review normally comes back through the job number in the page address.
+    When the page opens without it (bookmark, Home Screen icon, a tab Safari
+    discarded), this list is the way back, so nothing is read twice (RL-107).
+    """
+
+    bulk_notice = st.session_state.pop("unfinished_bulk_notice", None)
+    if bulk_notice:
+        st.success(bulk_notice)
+    start_of_today = (
+        datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
+    )
+    today_cutoff = start_of_today.astimezone(UTC).isoformat(timespec="seconds")
+    try:
+        unfinished = list_unfinished_receipt_jobs(DATABASE_PATH)
+        total = count_unfinished_receipt_jobs(DATABASE_PATH)
+        older_count = count_unfinished_receipt_jobs(
+            DATABASE_PATH, started_before=today_cutoff
+        )
+    except sqlite3.Error as exc:
+        terminal_status("WARNING", f"Could not list unfinished receipts: {exc}")
+        return
+    if not unfinished:
+        return
+    with st.container(border=True):
+        st.markdown(f"**Unfinished receipts ({total})** — read but not saved yet.")
+        if total > len(unfinished):
+            st.caption(f"Showing the newest {len(unfinished)} of {total}.")
+        st.caption(
+            "Resume picks up where the review left off, with the photo, "
+            "without reading the receipt again. Discard deletes the unsaved "
+            "review and its stored photo; saved receipts are not affected."
+        )
+        if older_count:
+            confirm_bulk = st.checkbox(
+                f"Yes, discard all {older_count} unfinished receipt"
+                f"{'s' if older_count != 1 else ''} started before today",
+                key="confirm_discard_older_unfinished",
+            )
+            if st.button(
+                "Discard older unfinished receipts",
+                key="discard_older_unfinished",
+                disabled=not confirm_bulk,
+            ):
+                try:
+                    removed = discard_unfinished_receipt_jobs(
+                        DATABASE_PATH, started_before=today_cutoff
+                    )
+                except sqlite3.Error as exc:
+                    st.error(f"Could not discard older receipts: {exc}")
+                else:
+                    st.session_state.pop("confirm_discard_older_unfinished", None)
+                    st.session_state.unfinished_bulk_notice = (
+                        f"Discarded {removed} older unfinished receipt"
+                        f"{'s' if removed != 1 else ''}."
+                    )
+                    st.rerun()
+        for job in unfinished:
+            job_id = str(job["id"])
+            label_col, resume_col, discard_col = st.columns([3, 1, 1])
+            with label_col:
+                st.write(unfinished_receipt_label(job))
+            with resume_col:
+                if st.button("Resume", key=f"resume_job_{job_id}", width="stretch"):
+                    st.query_params["job"] = job_id
+                    st.session_state.pop("restored_receipt_job", None)
+                    terminal_status("RESUME", f"{job_id[:8]} | Unfinished review reopened.")
+                    st.rerun()
+            with discard_col:
+                if st.button("Discard", key=f"discard_job_{job_id}", width="stretch"):
+                    try:
+                        discard_receipt_job(DATABASE_PATH, job_id)
+                    except sqlite3.Error as exc:
+                        st.error(f"Could not discard this review: {exc}")
+                    else:
+                        st.rerun()
+
+
 def restore_receipt_job(job_id: str) -> bool:
     """Restore a completed server-owned job into this browser session."""
 
@@ -957,6 +1606,123 @@ def restore_receipt_job(job_id: str) -> bool:
     st.session_state.restored_receipt_job = job_id
     terminal_status("RESTORED", f"{job_id[:8]} | Review restored after reconnect.")
     return True
+
+
+def render_reprocess_changes(saved: dict, active: dict) -> None:
+    """RL-129: show what the new reading changes on the saved receipt."""
+
+    reference = f"RL-{int(saved['id']):06d}"
+    st.info(
+        f"Reprocessing {reference} from its saved original with the current "
+        "code. The saved receipt is not changed until you press "
+        "**Update saved receipt** in step 5."
+    )
+    changes = compare_with_saved(saved, active)
+    with st.expander(
+        f"What changed vs saved {reference} ({len(changes)})",
+        expanded=bool(changes),
+    ):
+        if not changes:
+            st.success("The new reading matches the saved receipt.")
+        else:
+            st.caption(
+                "Any fixes you typed into the saved receipt by hand show here "
+                "too. Redo them in the review before updating if you want to keep them."
+            )
+            st.dataframe(
+                pd.DataFrame(changes), hide_index=True, width="stretch"
+            )
+
+
+def finish_reprocess_review(receipt_id: int) -> None:
+    """Close a reprocess review after its saved receipt was updated."""
+
+    job_id = str(st.query_params.get("job") or "")
+    if job_id:
+        try:
+            finish_receipt_job(DATABASE_PATH, job_id, receipt_id)
+        except sqlite3.Error as exc:
+            terminal_status(
+                "WARNING",
+                f"{job_id[:8]} | Receipt updated, but job cleanup failed: {exc}",
+            )
+        del st.query_params["job"]
+    clear_current_receipt()
+    reference = f"RL-{receipt_id:06d}"
+    st.session_state["saved_receipt_selector"] = receipt_id
+    st.session_state["saved_receipt_notice"] = (
+        f"Updated {reference} from its reprocessed reading."
+    )
+    terminal_status("REPROCESS", f"{reference} updated from reprocessed reading.")
+
+
+def render_reprocess_button(receipt_id: int, sources: list[dict]) -> None:
+    """RL-129: read a saved receipt's original again, without re-uploading."""
+
+    reference = f"RL-{receipt_id:06d}"
+    reason = reprocess_unavailable_reason(sources)
+    notice = st.session_state.pop(f"reprocess_notice_{receipt_id}", None)
+    if notice:
+        st.success(notice)
+    # A typed-in review has no stored job to come back to, so don't drop it.
+    manual_review_open = bool(
+        st.session_state.get("active_receipt") and "job" not in st.query_params
+    )
+    clicked = st.button(
+        "Reprocess this receipt",
+        key=f"reprocess_receipt_{receipt_id}",
+        width="stretch",
+        disabled=bool(reason) or server_job_active or manual_review_open,
+        help=(
+            "Reads the saved original photo again with the current version of "
+            "TalliUpper and opens it for review. Nothing changes until you "
+            "press Update saved receipt."
+        ),
+    )
+    if reason:
+        st.caption(reason)
+    elif server_job_active:
+        st.caption("Wait for the receipt being read now to finish first.")
+    elif manual_review_open:
+        st.caption(
+            "Save or clear the receipt open in Scan or enter first."
+        )
+    else:
+        st.caption(
+            "Reads the saved photo again with the current code. You review "
+            "what changed, and the saved receipt only changes if you press "
+            "Update saved receipt."
+        )
+    if not clicked:
+        return
+    try:
+        job_id, created = start_reprocess_job(
+            DATABASE_PATH,
+            receipt_id,
+            language=language,
+            source_archive_dir=SOURCE_ARCHIVE_DIR,
+        )
+    except (ReprocessError, OSError, ValueError, sqlite3.Error) as exc:
+        st.error(f"Could not reprocess {reference}: {exc}")
+        return
+    if "job" in st.query_params:
+        # Keep the review that was open: it stays in Unfinished receipts.
+        del st.query_params["job"]
+    clear_current_receipt()
+    st.query_params["job"] = job_id
+    st.session_state.pop("restored_receipt_job", None)
+    terminal_status(
+        "REPROCESS",
+        f"{job_id[:8]} | {reference} queued for a new reading"
+        + ("" if created else " (reusing the job already running)")
+        + ".",
+    )
+    submit_local_receipt_job(DATABASE_PATH, job_id)
+    st.session_state[f"reprocess_notice_{receipt_id}"] = (
+        f"Reprocessing {reference}. Open the **Scan or enter** tab to watch it "
+        "and review what changed."
+    )
+    st.rerun()
 
 
 @st.fragment(run_every="2s")
@@ -1077,6 +1843,276 @@ def build_edited_receipt(version: int, rows: pd.DataFrame) -> ReceiptExtraction:
         confidence=float(st.session_state.active_receipt.get("confidence", 0.0)),
         notes=list(st.session_state.active_receipt.get("notes", [])),
     )
+
+
+# ---------------------------------------------------------------------------
+# RL-130: "Save test report". Each tab adds what it shows while the page runs;
+# the sidebar button at the end turns the open tab's parts into a report.
+
+REPORT_PARTS: dict[str, dict[str, object]] = {}
+
+
+def report_part(
+    tab: str,
+    section: ReportSection | None = None,
+    *,
+    store_name: str | None = None,
+    receipt_date: str | None = None,
+    reference: str | None = None,
+) -> None:
+    """Remember something a tab shows, for a test report of that tab."""
+
+    part = REPORT_PARTS.setdefault(
+        tab, {"sections": [], "store_name": None, "receipt_date": None, "reference": None}
+    )
+    if section is not None:
+        part["sections"].append(section)  # type: ignore[union-attr]
+    if store_name:
+        part["store_name"] = store_name
+        part["receipt_date"] = receipt_date
+    if reference:
+        part["reference"] = reference
+
+
+def test_report_folder() -> Path:
+    chosen = str(st.session_state.get("test_report_folder") or "").strip()
+    return Path(chosen).expanduser() if chosen else default_test_report_folder()
+
+
+def active_main_tab(tab_names: list[str]) -> str:
+    chosen = st.session_state.get("main_tab")
+    return chosen if chosen in tab_names else tab_names[0]
+
+
+def test_report_parameters(processing_mode: str, language: str, model: str) -> dict[str, dict[str, object]]:
+    """The versions and settings this run used."""
+
+    try:
+        user_agent = st.context.headers.get("User-Agent")
+    except Exception:  # noqa: BLE001 - headers are best effort
+        user_agent = None
+    app_info = {
+        **app_version_info(BASE_DIR),
+        **package_versions(
+            ["streamlit", "paddleocr", "paddlepaddle", "pandas", "pydantic"]
+        ),
+        **environment_info(),
+    }
+    active = st.session_state.get("active_receipt") or {}
+    confidence = active.get("confidence") if isinstance(active, dict) else None
+    reading: dict[str, object] = {
+        "Processing": processing_mode,
+        "Receipt language": language,
+        "Extraction method": st.session_state.get("active_method") or "—",
+        "Parser confidence": (
+            f"{float(confidence):.0%}" if isinstance(confidence, (int, float)) else "—"
+        ),
+        "Second-opinion cutoff": f"{LOW_CONFIDENCE_CUTOFF:.0%}",
+    }
+    if processing_mode == PROCESSING_CLOUD:
+        reading["Cloud vision model"] = model
+    local_ai: dict[str, object] = {
+        "Auto-run when confidence is low": bool(st.session_state.get("local_llm_auto_run")),
+        "Selected model": st.session_state.get("local_llm_model") or LOCAL_MODELS[0],
+    }
+    preview_state = st.session_state.get("local_llm_preview")
+    if preview_state:
+        preview = preview_state[1]
+        local_ai["Second opinion ran"] = "yes"
+        local_ai["Model used"] = getattr(preview, "model", "—")
+        local_ai["Model digest"] = str(getattr(preview, "model_digest", "") or "—")[:19]
+        local_ai["Seconds"] = round(float(getattr(preview, "elapsed_seconds", 0) or 0), 1)
+        local_ai["Rows suggested"] = len(getattr(preview, "items", ()) or ())
+        sent = getattr(preview, "sent_lines", None)
+        local_ai["Lines sent"] = "whole receipt" if sent is None else len(sent)
+        added_state = st.session_state.get("local_llm_added")
+        local_ai["Rows added to review"] = (
+            len(added_state[1])
+            if added_state and added_state[0] == preview_state[0]
+            else 0
+        )
+    else:
+        local_ai["Second opinion ran"] = "no"
+    source: dict[str, object] = {}
+    source_files = list(st.session_state.get("active_source_files") or [])
+    if source_files:
+        source["Source files"] = [
+            str(item.get("filename") or "unnamed") for item in source_files
+        ]
+    image_hash = st.session_state.get("active_image_hash")
+    if image_hash:
+        source["Photo SHA-256"] = str(image_hash)[:12]
+    job_id = str(st.query_params.get("job") or "")
+    if job_id:
+        source["Job id"] = job_id[:8]
+    saved_id = st.session_state.get("last_saved_receipt_id")
+    if saved_id:
+        source["Last saved receipt"] = f"RL-{int(saved_id):06d}"
+    named_note = st.session_state.get("last_named_copy_note")
+    if named_note:
+        source["Named copy"] = str(named_note)
+    saved_settings = {
+        key: (hide_home_folder(value) if isinstance(value, str) else value)
+        for key, value in load_settings(DATA_DIR).items()
+    }
+    return {
+        "Report": {
+            "Device": device_from_user_agent(user_agent),
+            "Time zone": datetime.now().astimezone().tzname() or "local",
+        },
+        "App and versions": app_info,
+        "Reading": reading,
+        "Local AI": local_ai,
+        **({"Receipt source": source} if source else {}),
+        "Remembered settings": saved_settings,
+    }
+
+
+def render_share_print_buttons(saved: dict[str, object]) -> None:
+    """Share and Print buttons that use the browser's own share sheet and print dialog."""
+
+    html_b64 = base64.b64encode(str(saved["html"]).encode("utf-8")).decode("ascii")
+    json_b64 = base64.b64encode(str(saved["json"]).encode("utf-8")).decode("ascii")
+    stem = json.dumps(str(saved["stem"]))
+    st.iframe(
+        f"""
+<style>
+  body {{margin:0;font-family:"Source Sans Pro",sans-serif}}
+  .row {{display:flex;gap:8px}}
+  button {{flex:1;padding:8px 6px;border-radius:8px;border:1px solid #c4c9d0;
+    background:#fff;font-size:15px;cursor:pointer}}
+  button:hover {{border-color:#ff4b4b;color:#ff4b4b}}
+  #msg {{font-size:12px;color:#555;margin-top:4px;min-height:14px}}
+</style>
+<div class="row">
+  <button id="share">Share report</button>
+  <button id="print">Print report</button>
+</div>
+<div id="msg"></div>
+<script>
+const stem = {stem};
+function decode(b64) {{
+  const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+  return new TextDecoder("utf-8").decode(bytes);
+}}
+const html = decode("{html_b64}");
+const jsonText = decode("{json_b64}");
+const msg = document.getElementById("msg");
+function pick() {{
+  for (const n of [window.navigator, window.parent && window.parent.navigator]) {{
+    try {{ if (n && n.share) return n; }} catch (e) {{}}
+  }}
+  return null;
+}}
+document.getElementById("share").addEventListener("click", async () => {{
+  const files = [
+    new File([html], stem + ".html", {{type: "text/html"}}),
+    new File([jsonText], stem + ".json", {{type: "application/json"}}),
+  ];
+  const nav = pick();
+  try {{
+    if (!nav) throw new Error("none");
+    let data = {{files, title: stem}};
+    if (nav.canShare && !nav.canShare(data)) {{
+      data = {{files: [files[0]], title: stem}};
+      if (!nav.canShare(data)) throw new Error("files");
+    }}
+    await nav.share(data);
+    msg.textContent = "";
+  }} catch (e) {{
+    if (e && e.name === "AbortError") {{ msg.textContent = ""; return; }}
+    msg.textContent = "Sharing isn't available here. Use the HTML download below, then share the file.";
+  }}
+}});
+document.getElementById("print").addEventListener("click", () => {{
+  const w = window.open("", "_blank");
+  if (!w) {{ msg.textContent = "Allow pop-ups for TalliUpper, or use the HTML download below."; return; }}
+  w.document.open();
+  w.document.write(html);
+  w.document.close();
+  w.focus();
+  setTimeout(() => w.print(), 400);
+}});
+</script>
+""",
+        height=72,
+    )
+
+
+def render_test_report_panel(
+    tab_names: list[str], processing_mode: str, language: str, model: str
+) -> None:
+    """The sidebar "Save test report" button and the last saved report."""
+
+    st.markdown("**Test report**")
+    with st.expander("Ticket, result and note (optional)"):
+        st.text_input("Jira ticket", key="test_report_ticket", placeholder="RL-128")
+        st.selectbox("Result", RESULT_CHOICES, key="test_report_result")
+        st.text_area("Note", key="test_report_note", height=80)
+    tab = active_main_tab(tab_names)
+    if st.button(
+        "Save test report",
+        key="save_test_report",
+        type="primary",
+        width="stretch",
+        help=(
+            f"Saves a report of the page you're on ({tab}) with the settings "
+            "used, as matching .html and .json files with a standard name."
+        ),
+    ):
+        part = REPORT_PARTS.get(tab, {})
+        report = TestReport(
+            created_at=datetime.now().astimezone(),
+            tab=tab,
+            ticket=st.session_state.get("test_report_ticket") or None,
+            result=st.session_state.get("test_report_result") or RESULT_CHOICES[0],
+            note=str(st.session_state.get("test_report_note") or ""),
+            store_name=part.get("store_name"),  # type: ignore[arg-type]
+            receipt_date=part.get("receipt_date"),  # type: ignore[arg-type]
+            reference=part.get("reference"),  # type: ignore[arg-type]
+            parameters=test_report_parameters(processing_mode, language, model),
+            sections=list(part.get("sections") or []),  # type: ignore[arg-type]
+        )
+        try:
+            saved = save_report(test_report_folder(), report)
+        except OSError as exc:
+            st.error(f"Could not save the test report in {test_report_folder()}: {exc}")
+            terminal_status("WARNING", f"Test report not saved: {exc}")
+        else:
+            st.session_state.last_test_report = {
+                "stem": saved.stem,
+                "folder": str(saved.html_path.parent),
+                "html": saved.html,
+                "json": saved.json_text,
+            }
+            terminal_status("REPORT", f"Saved {saved.html_path}")
+    last = st.session_state.get("last_test_report")
+    if last:
+        st.success(f"Saved {last['stem']}.html and .json")
+        st.caption(f"Folder: {last['folder']}")
+        render_share_print_buttons(last)
+        download_html, download_json = st.columns(2)
+        with download_html:
+            st.download_button(
+                "⬇ HTML",
+                data=str(last["html"]),
+                file_name=f"{last['stem']}.html",
+                mime="text/html",
+                on_click="ignore",
+                width="stretch",
+                key="download_test_report_html",
+            )
+        with download_json:
+            st.download_button(
+                "⬇ JSON",
+                data=str(last["json"]),
+                file_name=f"{last['stem']}.json",
+                mime="application/json",
+                on_click="ignore",
+                width="stretch",
+                key="download_test_report_json",
+            )
+
 
 
 st.set_page_config(page_title="TalliUpper", page_icon="🧾", layout="wide")
@@ -1208,6 +2244,15 @@ server_job_active = bool(
     current_receipt_job is not None
     and str(current_receipt_job["status"]) in ACTIVE_JOB_STATUSES
 )
+# RL-129: the saved receipt this review is reprocessing, if any.
+reprocess_receipt_id = reprocess_target_id(current_receipt_job)
+reprocess_saved = (
+    get_receipt(DATABASE_PATH, reprocess_receipt_id)
+    if reprocess_receipt_id is not None
+    else None
+)
+if reprocess_saved is None:
+    reprocess_receipt_id = None
 category_options = list_categories(DATABASE_PATH)
 
 hero_copy, hero_art = st.columns([3, 2], gap="large")
@@ -1227,6 +2272,9 @@ with hero_art:
 environment_key = os.getenv("OPENAI_API_KEY", "").strip()
 load_remembered_settings()
 with st.sidebar:
+    # RL-130: the Save test report button is drawn here at the end of the run,
+    # once every tab has added what it shows.
+    test_report_slot = st.container(border=True)
     st.header("Processing")
     processing_mode = st.radio(
         "Method",
@@ -1295,6 +2343,38 @@ with st.sidebar:
             "created when the first copy is saved."
         ),
     )
+    st.text_input(
+        "Folder for test reports",
+        key="test_report_folder",
+        on_change=remember_setting,
+        args=("test_report_folder",),
+        placeholder=str(default_test_report_folder()),
+        help=(
+            "Leave empty to use Documents\\TalliUpper Test Reports. Each month "
+            "gets its own folder, like 2026-12."
+        ),
+    )
+    if case_files_available():
+        st.toggle(
+            "Read receipts from Talli's Case Files folder",
+            key="case_files_enabled",
+            on_change=remember_setting,
+            args=("case_files_enabled",),
+            help=(
+                "While TalliUpper is running, it checks this folder about every "
+                "30 seconds. Each photo or PDF you save there is read on this "
+                "computer and waits under Unfinished receipts for your review. "
+                f"Read files move to '{READ_FOLDER}'; nothing is deleted."
+            ),
+        )
+        st.text_input(
+            "Talli's Case Files folder",
+            key="case_files_folder",
+            on_change=remember_setting,
+            args=("case_files_folder",),
+            placeholder=str(default_case_files_folder()),
+            help="Leave empty to use Documents\\TalliUpper Case Files.",
+        )
 
     st.divider()
     st.subheader("Expense categories")
@@ -1321,6 +2401,8 @@ with st.sidebar:
         "files are saved only when you choose that option before saving."
     )
 
+sync_case_files_watcher(language)
+
 show_update_tab = update_tab_enabled(BASE_DIR, DATA_DIR)
 main_tab_names = [
     "Scan or enter",
@@ -1332,11 +2414,18 @@ main_tab_names = [
 ]
 if show_update_tab:
     main_tab_names.append("Update")
-main_tabs = st.tabs(main_tab_names)
+try:
+    # RL-130: track the open tab so Save test report knows which page it is on.
+    main_tabs = st.tabs(main_tab_names, key="main_tab", on_change="rerun")
+except TypeError:  # Streamlit older than 1.63
+    main_tabs = st.tabs(main_tab_names)
 scan_tab, history_tab, expenses_tab, insights_tab, export_tab, learn_tab = main_tabs[:6]
 
 with scan_tab:
     st.caption("Add a receipt → 1. Items → 2. Calculate → 3. Printed amounts → 4. Compare → 5. Verify")
+    discard_notice = st.session_state.pop("discard_review_notice", None)
+    if discard_notice:
+        st.success(discard_notice)
     if st.session_state.get("active_receipt") or current_receipt_job_id:
         reset_column, reset_note = st.columns([1, 3])
         with reset_column:
@@ -1359,6 +2448,12 @@ with scan_tab:
         ):
             st.subheader("Current receipt job")
             render_receipt_job_status(current_receipt_job_id)
+        if not st.session_state.get("active_receipt") and not server_job_active:
+            if case_files_available():
+                render_case_files_status()
+            render_unfinished_receipts()
+            if case_files_available():
+                render_add_to_case_files()
         st.subheader("Start here: add a receipt")
         source_mode = st.radio(
             "Image source",
@@ -1402,6 +2497,27 @@ with scan_tab:
                     if isinstance(upload_selection, (list, tuple))
                     else [upload_selection]
                 )
+            # A phone's picker can hand screenshots over out of order (RL-124).
+            upload_order = receipt_upload_order(
+                [(item.name, item.getvalue()) for item in uploaded_files]
+            )
+            if upload_order.changed:
+                keep_picked = st.checkbox(
+                    "Keep the order I picked",
+                    value=False,
+                    key="keep_picked_upload_order",
+                    help=(
+                        "Talli sorts screenshots by "
+                        f"{upload_order.method} so the receipt reads top to bottom."
+                    ),
+                )
+                if not keep_picked:
+                    uploaded_files = [uploaded_files[i] for i in upload_order.order]
+                    st.caption(
+                        f"Talli put the {len(uploaded_files)} images in "
+                        f"{upload_order.method} order: "
+                        f"{uploaded_files[0].name} first, {uploaded_files[-1].name} last."
+                    )
         else:
             raw_pages = [
                 (
@@ -1494,13 +2610,12 @@ with scan_tab:
             except InvalidImageError as exc:
                 st.error(f"{page_name}: {exc}")
 
+        if not raw_pages:
+            render_kept_receipt_preview()
+
         image_hash: str | None = None
         if prepared_pages:
-            digest = hashlib.sha256()
-            for prepared in prepared_pages:
-                digest.update(len(prepared).to_bytes(8, "big"))
-                digest.update(prepared)
-            image_hash = digest.hexdigest()
+            image_hash = prepared_pages_hash(prepared_pages)
             source_filename = " + ".join(valid_names)
             if len(prepared_pages) > 1:
                 st.info(
@@ -1770,6 +2885,8 @@ with scan_tab:
                 dict.fromkeys([*category_options, *active_categories])
             )
             st.caption(f"Current extraction method: `{active_method}`")
+            if reprocess_saved is not None:
+                render_reprocess_changes(reprocess_saved, active)
             if current_receipt_job_id:
                 render_ocr_diagnostic_download(current_receipt_job_id)
 
@@ -3190,6 +4307,120 @@ with scan_tab:
                 else:
                     st.success("Amounts match. Verify the item details against the receipt before saving.")
 
+            # RL-130: what this review shows, for a test report of this tab.
+            if review_error:
+                check_result = f"Not ready: {review_error}"
+            elif amounts_differ:
+                check_result = "Amounts differ"
+            elif count_differs:
+                check_result = "Amounts match, item count differs"
+            elif amount_status == "near":
+                check_result = "Amounts within 2 cents, not exact"
+            else:
+                check_result = "Amounts match"
+            report_receipt = corrected if corrected is not None else None
+            report_part(
+                "Scan or enter",
+                store_name=(
+                    report_receipt.store_name
+                    if report_receipt is not None
+                    else str(active.get("store_name") or "") or None
+                ),
+                receipt_date=(
+                    report_receipt.transaction_date
+                    if report_receipt is not None
+                    else active.get("transaction_date")
+                ),
+                reference=(
+                    f"RL-{int(st.session_state['last_saved_receipt_id']):06d}"
+                    if st.session_state.get("last_saved_receipt_id")
+                    # RL-129 reprocess: the review belongs to a saved receipt.
+                    else f"RL-{int(reprocess_receipt_id):06d}"
+                    if reprocess_receipt_id is not None
+                    else (f"job-{current_receipt_job_id[:8]}" if current_receipt_job_id else None)
+                ),
+            )
+            report_part(
+                "Scan or enter",
+                ReportSection(
+                    "Review result",
+                    "facts",
+                    {
+                        "Check result": check_result,
+                        **(
+                            {"Reprocessing saved receipt": f"RL-{int(reprocess_receipt_id):06d}"}
+                            if reprocess_receipt_id is not None
+                            else {}
+                        ),
+                        "Store": (
+                            report_receipt.store_name if report_receipt is not None
+                            else active.get("store_name")
+                        ),
+                        "Receipt date": (
+                            report_receipt.transaction_date if report_receipt is not None
+                            else active.get("transaction_date")
+                        ),
+                        "Printed subtotal": (
+                            report_receipt.subtotal if report_receipt is not None else None
+                        ),
+                        "Printed tax": report_receipt.tax if report_receipt is not None else None,
+                        "Printed total": (
+                            report_receipt.total if report_receipt is not None else None
+                        ),
+                        "Calculated purchases": purchase_subtotal,
+                        "Item rows entered": purchased_row_count,
+                        "Units entered": purchased_unit_total,
+                        "Printed item count": expected_count,
+                        "Item count matches": bool(count_matches),
+                        "Unused OCR lines": len(
+                            st.session_state.get("missing_item_candidates") or []
+                        ),
+                    },
+                ),
+            )
+            if not review_error:
+                report_part(
+                    "Scan or enter",
+                    ReportSection(
+                        "Calculated vs printed amounts", "table", list(comparison_rows)
+                    ),
+                )
+            report_part(
+                "Scan or enter",
+                ReportSection(
+                    "Items as reviewed",
+                    "table",
+                    [
+                        {
+                            "#": number,
+                            "Item": item.name,
+                            "UPC / SKU": item.product_code or "",
+                            "Qty": item.quantity,
+                            "Unit price": item.unit_price,
+                            "Discount": item.discount,
+                            "Line total": item.line_total,
+                            "Tax": item.tax_marker or "",
+                            "Category": item.category,
+                        }
+                        for number, item in enumerate(
+                            report_receipt.items if report_receipt is not None else [],
+                            start=1,
+                        )
+                    ]
+                    if report_receipt is not None
+                    else table_rows(edited_item_rows),
+                ),
+            )
+            report_notes = list(
+                (report_receipt.notes if report_receipt is not None else active.get("notes"))
+                or []
+            )
+            if report_notes:
+                report_part(
+                    "Scan or enter",
+                    ReportSection("Reader notes", "lines", report_notes),
+                )
+
             st.subheader("Print or download this review before saving")
             st.caption(
                 "Use this report to compare the current edited item list with the "
@@ -3246,6 +4477,10 @@ with scan_tab:
                 (match for match in duplicate_matches if match["exact"]),
                 None,
             )
+            if reprocess_receipt_id is not None:
+                # RL-129: a reprocessed receipt only ever updates its own
+                # saved record, even if the prepared image hash changed.
+                exact_duplicate = {"id": reprocess_receipt_id, "exact": True}
             just_saved_id = (
                 int(st.session_state["last_saved_receipt_id"])
                 if (
@@ -3287,13 +4522,24 @@ with scan_tab:
                 existing_id = int(exact_duplicate["id"])
                 existing_reference = f"RL-{existing_id:06d}"
                 st.session_state["saved_receipt_selector"] = existing_id
-                save_guidance.success(
-                    f"Already saved as {existing_reference}."
-                )
-                st.info(
-                    "No additional copy will be created. If you corrected this "
-                    "review, update the existing saved receipt below."
-                )
+                if reprocess_receipt_id == existing_id:
+                    save_guidance.info(
+                        f"Reprocessing {existing_reference}. No new copy will "
+                        "be created."
+                    )
+                    st.info(
+                        "Check the review, then press Update saved receipt to "
+                        "replace the saved details with this reading. Discard "
+                        "this review leaves the saved receipt as it was."
+                    )
+                else:
+                    save_guidance.success(
+                        f"Already saved as {existing_reference}."
+                    )
+                    st.info(
+                        "No additional copy will be created. If you corrected this "
+                        "review, update the existing saved receipt below."
+                    )
                 update_notice = st.session_state.pop(
                     "receipt_update_notice", None
                 )
@@ -3314,7 +4560,15 @@ with scan_tab:
                     corrected.notes = list(corrected.notes) + [
                         "User updated the existing saved receipt after review."
                     ]
+                    if reprocess_receipt_id == existing_id:
+                        corrected.notes.append(
+                            "Reprocessed from its saved original on "
+                            f"{datetime.now().astimezone():%Y-%m-%d}."
+                        )
                     update_receipt(DATABASE_PATH, existing_id, corrected)
+                    if reprocess_receipt_id == existing_id:
+                        finish_reprocess_review(existing_id)
+                        st.rerun()
                     st.session_state["receipt_update_notice"] = (
                         f"Updated {existing_reference} with the reviewed corrections."
                     )
@@ -3325,13 +4579,10 @@ with scan_tab:
                         "Correct the remaining amount or item differences before "
                         "updating the saved receipt."
                     )
-                if st.button(
-                    "Start another receipt",
-                    width="stretch",
-                    key=f"start_another_duplicate_{existing_id}_{version}",
-                ):
-                    clear_current_receipt()
-                    st.rerun()
+                render_discard_review_button(
+                    f"duplicate_{existing_id}_{version}",
+                    saved_reference=existing_reference,
+                )
             else:
                 unknown_markers = edited_item_rows.loc[
                     ~edited_item_rows["Tax marker"].isin(TAX_MARKERS)
@@ -3547,6 +4798,7 @@ with scan_tab:
                     except (OSError, ValueError) as exc:
                         terminal_status("ERROR", f"Receipt was not saved: {exc!r}")
                         st.error(f"The receipt was not saved: {exc}")
+                render_discard_review_button(f"unsaved_{version}")
 
             if active.get("notes"):
                 with st.expander("Extraction notes"):
@@ -3626,6 +4878,7 @@ with history_tab:
                     st.warning(warning)
         else:
             st.success("Saved-data checks found no missing dates, empty receipts, suspicious merchant names, or likely duplicate transactions.")
+        render_duplicate_cleanup()
 
         summary_frame = pd.DataFrame(summaries)
         summary_frame.insert(
@@ -3634,6 +4887,9 @@ with history_tab:
             summary_frame["id"].map(lambda value: f"RL-{value:06d}"),
         )
         summary_frame = summary_frame.drop(columns=["id"])
+        summary_frame["duplicate_of"] = summary_frame["duplicate_of"].map(
+            lambda value: f"RL-{int(value):06d}" if pd.notna(value) else ""
+        )
         summary_frame["confidence"] = summary_frame["confidence"] * 100
         st.dataframe(
             summary_frame,
@@ -3655,6 +4911,10 @@ with history_tab:
                     "Confidence", min_value=0.0, max_value=100.0, format="%.0f%%"
                 ),
                 "method": "Method",
+                "duplicate_of": st.column_config.TextColumn(
+                    "Duplicate of",
+                    help="Marked duplicates are left out of totals and exports.",
+                ),
             },
         )
 
@@ -3684,6 +4944,93 @@ with history_tab:
         selected = get_receipt(DATABASE_PATH, int(selected_id))
         if selected:
             receipt_reference = f"RL-{selected_id:06d}"
+            # RL-130: the open saved receipt, for a test report of this tab.
+            report_part(
+                "Saved receipts",
+                store_name=selected.get("store_name"),
+                receipt_date=selected.get("transaction_date"),
+                reference=receipt_reference,
+            )
+            report_part(
+                "Saved receipts",
+                ReportSection(
+                    "Saved receipt",
+                    "facts",
+                    {
+                        "Receipt": receipt_reference,
+                        "Store": selected.get("store_name"),
+                        "Receipt date": selected.get("transaction_date"),
+                        "Currency": selected.get("currency"),
+                        "Subtotal": selected.get("subtotal"),
+                        "Tax": selected.get("tax"),
+                        "Total": selected.get("total"),
+                        "Item rows": len(selected.get("items") or []),
+                        "Item sum": round(
+                            sum(
+                                float(item.get("line_total") or 0)
+                                for item in selected.get("items") or []
+                            ),
+                            2,
+                        ),
+                        "Confidence": selected.get("confidence"),
+                        "Extraction method": selected.get("extraction_method"),
+                        "Duplicate of": (
+                            f"RL-{int(selected['duplicate_of']):06d}"
+                            if selected.get("duplicate_of") else "—"
+                        ),
+                        "Saved": selected.get("created_at"),
+                        "Last changed": selected.get("updated_at"),
+                    },
+                ),
+            )
+            report_part(
+                "Saved receipts",
+                ReportSection(
+                    "Items",
+                    "table",
+                    [
+                        {
+                            "#": number,
+                            "Item": item.get("name"),
+                            "UPC / SKU": item.get("product_code") or "",
+                            "Qty": item.get("quantity"),
+                            "Unit price": item.get("unit_price"),
+                            "Discount": item.get("discount"),
+                            "Line total": item.get("line_total"),
+                            "Tax": item.get("tax_marker") or "",
+                            "Category": item.get("category"),
+                        }
+                        for number, item in enumerate(selected.get("items") or [], start=1)
+                    ],
+                ),
+            )
+            report_part(
+                "Saved receipts",
+                ReportSection(
+                    "Saved original files",
+                    "table",
+                    [
+                        {
+                            "File": source.get("original_filename"),
+                            "Type": source.get("media_type"),
+                            "Bytes": source.get("size_bytes"),
+                            "Photo SHA-256": str(source.get("sha256") or "")[:12],
+                        }
+                        for source in selected.get("sources") or []
+                    ],
+                ),
+            )
+            if selected.get("notes"):
+                report_part(
+                    "Saved receipts",
+                    ReportSection("Reader notes", "lines", list(selected["notes"])),
+                )
+            if selected.get("duplicate_of"):
+                st.info(
+                    f"{receipt_reference} is marked as a duplicate of "
+                    f"RL-{int(selected['duplicate_of']):06d}, so it is left out of "
+                    "totals and exports. Use Clean up duplicates above to unmark it."
+                )
             if st.session_state.get("receipt_details_notice"):
                 st.success(st.session_state.pop("receipt_details_notice"))
             if st.session_state.get("saved_item_notice"):
@@ -3892,6 +5239,7 @@ with history_tab:
                     "No original receipt files were saved for this record. Existing "
                     "receipts are not backfilled automatically."
                 )
+            render_reprocess_button(int(selected_id), archived_sources)
             with st.expander("Change saved item categories"):
                 st.caption(
                     "Edit categories directly beside each item, or assign one "
@@ -4176,6 +5524,27 @@ with expenses_tab:
             x="Expense",
             y="Amount",
             horizontal=True,
+        )
+        report_part(
+            "Expense totals",
+            ReportSection(
+                "Filters",
+                "facts",
+                {
+                    "Group by": expense_group,
+                    "Dates": expense_date_mode,
+                    "From": expense_start_date,
+                    "To": expense_end_date,
+                    "Currency": expense_currency,
+                    "Total item expenses": round(float(expense_frame["Amount"].sum()), 2),
+                },
+            ),
+        )
+        report_part(
+            "Expense totals",
+            ReportSection(
+                "Expenses", "table", table_rows(expense_frame[["Expense", "Amount"]])
+            ),
         )
         st.dataframe(
             expense_frame[["Expense", "Amount"]],
@@ -4551,6 +5920,29 @@ with insights_tab:
                         "not charted because the transaction date is unavailable."
                     )
 
+            report_part(
+                "Item insights",
+                ReportSection(
+                    "Item",
+                    "facts",
+                    {
+                        "Search": item_search,
+                        "Item": selected_item_name,
+                        "Currency": selected_currency,
+                        "Purchases shown": len(currency_history),
+                    },
+                ),
+            )
+            report_part(
+                "Item insights",
+                ReportSection(
+                    "Price history",
+                    "table",
+                    table_rows(
+                        currency_history.drop(columns=["_receipt_id", "_item_order"])
+                    ),
+                ),
+            )
             st.dataframe(
                 currency_history.drop(columns=["_receipt_id", "_item_order"]),
                 hide_index=True,
@@ -4760,6 +6152,27 @@ if show_update_tab:
         )
 
         last_update = read_last_update(BASE_DIR)
+        if last_update:
+            report_part(
+                "Update",
+                ReportSection(
+                    "Last update",
+                    "facts",
+                    {
+                        "Started": last_update.when,
+                        "Finished": (
+                            "yes" if last_update.succeeded
+                            else "stopped with a problem" if last_update.succeeded is False
+                            else "not finished"
+                        ),
+                    },
+                ),
+            )
+            if last_update.lines:
+                report_part(
+                    "Update",
+                    ReportSection("Update log (last lines)", "lines", last_update.lines[-30:]),
+                )
         if last_update and last_update.when:
             when_text = last_update.when.strftime("%b %d, %Y %I:%M %p")
             if last_update.succeeded is False:
@@ -4818,7 +6231,12 @@ if show_update_tab:
             else:
                 with st.spinner("Starting the update script..."):
                     script_started = update_started(BASE_DIR, launched_at)
-                if script_started:
+                if not script_started and update_already_running(BASE_DIR):
+                    st.info(
+                        "An update is already running, so this tap did nothing. "
+                        "TalliUpper will go offline briefly and this page will reconnect by itself."
+                    )
+                elif script_started:
                     st.session_state.pop("update_check_result", None)
                     st.warning(
                         "Restarting now. TalliUpper will be offline for about 30 seconds. "
@@ -4832,3 +6250,7 @@ if show_update_tab:
                     launch_output = read_launch_output(BASE_DIR)
                     if launch_output:
                         st.code(launch_output)
+
+# RL-130: drawn last so every tab has added its part of the report.
+with test_report_slot:
+    render_test_report_panel(main_tab_names, processing_mode, language, model)

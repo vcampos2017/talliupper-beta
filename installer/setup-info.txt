@@ -1,8 +1,8 @@
 Before you start
 
-1. Setup needs an internet connection. After copying TalliUpper (about 30 MB), it downloads the local OCR engine that reads your receipts (about 1 GB). This takes about 5 to 10 minutes and only happens once.
+1. Setup does not need an internet connection. Everything TalliUpper needs to read your receipts, including the local OCR engine and its models, is inside this setup file.
 
-2. A window shows the download progress. Please keep it open until setup says it is finished.
+2. Setup takes a few minutes while it copies about 1 GB of files.
 
 3. Everything runs on this computer. Your receipt photos and records are not uploaded anywhere unless you choose the optional OpenAI reader inside TalliUpper.
 

@@ -1,7 +1,8 @@
 name: windows-installer
 
 # RL-103: build TalliUpper-Setup-<version>.exe, install it on a clean Windows
-# runner, start it, stop it and uninstall it. On a published GitHub release the
+# runner, start it, stop it and uninstall it. RL-137: the installed copy's
+# Python is blocked from the internet, to prove the setup file is standalone. On a published GitHub release the
 # tested setup file is attached to that release.
 
 on:
@@ -13,6 +14,7 @@ on:
       - "installer/**"
       - ".github/workflows/windows-installer.yml"
       - "requirements*.txt"
+      - "constraints.txt"
 
 permissions:
   contents: write
@@ -20,7 +22,7 @@ permissions:
 jobs:
   build-and-test:
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     defaults:
       run:
         shell: pwsh
@@ -46,6 +48,16 @@ jobs:
       - name: Build the setup file
         run: .\installer\build.ps1 -Version '${{ steps.version.outputs.value }}'
 
+      - name: Block the internet for the installed copy (RL-137 offline check)
+        run: |
+          # Setup, the package check, OCR and TalliUpper itself all run with the
+          # installed Python, so blocking it proves nothing is downloaded.
+          $app = "$env:LOCALAPPDATA\Programs\TalliUpper"
+          Set-NetFirewallProfile -All -Enabled True -DefaultOutboundAction Allow
+          foreach ($exe in 'python.exe', 'pythonw.exe') {
+            New-NetFirewallRule -DisplayName "TalliUpper offline test $exe" -Direction Outbound -Action Block -Program "$app\python\$exe" | Out-Null
+          }
+
       - name: Install it silently, like a new user
         run: |
           $setup = Get-ChildItem installer\Output\TalliUpper-Setup-*.exe | Select-Object -First 1
@@ -53,18 +65,68 @@ jobs:
           $process = Start-Process -FilePath $setup.FullName -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$log`"" -Wait -PassThru
           Get-Content $log -Tail 40
           if ($process.ExitCode -ne 0) { throw "Setup exit code $($process.ExitCode)" }
-          Get-Content "$env:LOCALAPPDATA\TalliUpper\logs\install-packages.log" -Tail 30
+          $packagesLog = Get-Content "$env:LOCALAPPDATA\TalliUpper\logs\install-packages.log"
+          $packagesLog | Select-Object -Last 30
+          # RL-137: setup must find the bundled packages, not download them.
+          if (-not ($packagesLog -match 'TalliUpper packages are already installed.')) { throw 'Setup did not use the bundled packages' }
+          (Get-Item $setup.FullName).Length / 1MB | ForEach-Object { Write-Host ("Setup file size: {0:N0} MB" -f $_) }
 
       - name: Check the installed files and packages
         run: |
           $app = "$env:LOCALAPPDATA\Programs\TalliUpper"
-          foreach ($path in 'python\python.exe', 'python\pythonw.exe', 'python\.talliupper_packages_ready', 'app\app.py', 'tools\Launch-TalliUpper.ps1', 'constraints.txt', 'unins000.exe') {
+          foreach ($path in 'python\python.exe', 'python\pythonw.exe', 'python\.talliupper_packages_ready', 'models\official_models', 'app\app.py', 'tools\Launch-TalliUpper.ps1', 'constraints.txt', 'unins000.exe') {
             if (-not (Test-Path (Join-Path $app $path))) { throw "Missing $path" }
           }
           & "$app\python\python.exe" -c "import paddle, paddleocr, pypdfium2, pillow_heif, reportlab, streamlit; print('imports ok')"
           if ($LASTEXITCODE -ne 0) { throw 'Package imports failed' }
-          $shortcut = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\TalliUpper\TalliUpper.lnk"
-          if (-not (Test-Path $shortcut)) { throw 'Start menu shortcut missing' }
+          $menu = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\TalliUpper"
+          foreach ($name in 'Start TalliUpper.lnk', 'Stop TalliUpper.lnk') {
+            if (-not (Test-Path (Join-Path $menu $name))) { throw "Start menu shortcut missing: $name" }
+          }
+          if (Test-Path (Join-Path $menu 'TalliUpper.lnk')) { throw 'Old "TalliUpper" Start menu shortcut still there' }
+          foreach ($icon in 'talliupper-start.ico', 'talliupper-stop.ico') {
+            if (-not (Test-Path (Join-Path $app $icon))) { throw "Missing $icon" }
+          }
+
+      - name: Read the sample receipt with the internet blocked (RL-137)
+        run: |
+          $app = "$env:LOCALAPPDATA\Programs\TalliUpper"
+          $check = Join-Path $env:RUNNER_TEMP 'offline_ocr_check.py'
+          @'
+          import os
+          import sys
+          import urllib.request
+          from pathlib import Path
+
+          # Run from the installed app folder, like TalliUpper itself.
+          sys.path.insert(0, os.getcwd())
+
+          # The firewall rule must really block this Python, or the test proves nothing.
+          try:
+              urllib.request.urlopen("https://pypi.org/simple/", timeout=15)
+          except Exception as exc:
+              print(f"Internet blocked as expected: {type(exc).__name__}")
+          else:
+              sys.exit("Internet is NOT blocked for the installed Python; offline check is invalid.")
+
+          from receipt_reader.local_ocr import extract_text_locally
+
+          image = Path("sample_data/sample_receipt.png").read_bytes()
+          for language in ("en", "es", "pt"):
+              result = extract_text_locally(image, language=language)
+              print(f"{language}: {len(result.lines)} lines")
+              if not result.lines:
+                  sys.exit(f"No text read for {language}")
+          print("Offline OCR ok")
+          '@ | Set-Content -Path $check -Encoding UTF8
+          $env:PADDLE_PDX_CACHE_HOME = "$app\models"
+          $env:PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK = 'True'
+          $env:PYTHONNOUSERSITE = '1'
+          Push-Location "$app\app"
+          & "$app\python\python.exe" $check
+          $code = $LASTEXITCODE
+          Pop-Location
+          if ($code -ne 0) { throw 'Offline OCR check failed' }
 
       - name: Start TalliUpper from the installed copy and load the page
         run: |
@@ -94,6 +156,10 @@ jobs:
           if (Test-Path "$app\app") { throw 'App folder still there after uninstall' }
           if (-not (Test-Path "$data\keep-me.txt")) { throw 'Uninstall removed the receipts folder' }
           Write-Host 'Uninstall removed the app and kept the receipts folder.'
+
+      - name: Remove the offline test firewall rules
+        if: always()
+        run: Get-NetFirewallRule -DisplayName 'TalliUpper offline test *' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
 
       - uses: actions/upload-artifact@v4
         with:

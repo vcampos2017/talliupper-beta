@@ -10,7 +10,8 @@ A profile can:
 * ``detect`` whether the OCR lines belong to its merchant,
 * ``preprocess`` OCR lines into the single-row shape the general parser reads,
 * name ``metadata`` lines (coupon notes, savings lines) that belong to a
-  neighboring item and must never be offered as purchases.
+  neighboring item and must never be offered as purchases,
+* mark its preprocessed rows as finished product rows (``trusted_item_rows``).
 
 To add a store, create a module with a ``PROFILE`` and list it in
 ``PROFILES`` below. Keep rules scoped: a profile only runs when ``detect``
@@ -31,12 +32,16 @@ class VendorProfile:
     detect: Callable[[list[OcrLine]], bool]
     preprocess: Callable[[list[OcrLine]], list[OcrLine]]
     metadata_reason: Callable[[str], str | None]
+    # True when ``preprocess`` returns one finished row per product, so every
+    # priced row before the totals is a purchase (RL-123). The general
+    # name-based filters (CARD, CHIP, ORDER...) then must not drop a product.
+    trusted_item_rows: bool = False
 
 
 def _profiles() -> tuple[VendorProfile, ...]:
-    from . import heb
+    from . import costco, heb, walmart_app
 
-    return (heb.PROFILE,)
+    return (heb.PROFILE, walmart_app.PROFILE, costco.PROFILE)
 
 
 def vendor_profile_for(lines: list[OcrLine]) -> VendorProfile | None:

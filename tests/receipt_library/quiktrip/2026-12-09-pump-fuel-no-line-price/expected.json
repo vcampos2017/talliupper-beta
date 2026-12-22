@@ -1,0 +1,19 @@
+{
+  "reviewed": true,
+  "reviewed_by": "Written by Claude from the maintainer's photo and the Dell OCR Diagnostic JSON (2026-12-12). Maintainer to confirm.",
+  "layout_notes": "Pay-at-the-pump receipt: 'Pump Gallons Price' header, then '2 11.655 $ 2.919' (pump, gallons, price per gallon, three decimals) and 'Product: UNLEADED'. No line price and no tax line (fuel tax is in the pump price); only 'Total: $34.02'. 11.655 x 2.919 = 34.021. Address, card codes and account number masked (RL-121).",
+  "store_name": "QuikTrip",
+  "transaction_date": "2026-12-09",
+  "items": [
+    {
+      "name": "Unleaded",
+      "quantity": 11.655,
+      "line_total": 34.02,
+      "tax_marker": null
+    }
+  ],
+  "subtotal": 34.02,
+  "tax": 0.0,
+  "total": 34.02,
+  "printed_item_count": null
+}

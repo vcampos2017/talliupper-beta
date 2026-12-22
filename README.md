@@ -115,16 +115,16 @@ friend about it helps just as much.
 
 Use the Windows setup file. You don't need Python, PowerShell or Git.
 
-1. Download `TalliUpper-Setup-<version>.exe` (for Beta 0.2,
-   `TalliUpper-Setup-0.2.0.exe`) from the
+1. Download `TalliUpper-Setup-<version>.exe` (for Beta 0.3,
+   `TalliUpper-Setup-0.3.0.exe`) from the
    [release page](https://github.com/vcampos2017/talliupper-beta/releases/latest) to your **Downloads**
    folder, not an iCloud Drive or OneDrive folder. If Edge says the file isn't
    commonly downloaded, click the arrow next to **Delete**, then **Keep anyway**.
 2. Double-click it. When Windows shows **"Windows protected your PC"**, click
    **More info**, then **Run anyway**. The setup file isn't code signed yet;
    that is why the warnings appear.
-3. Follow the steps. No administrator password is needed. Setup downloads the
-   OCR engine (about 1 GB), which takes about 5 to 10 minutes the first time.
+3. Follow the steps. No administrator password is needed. Setup needs no
+   internet: the OCR engine and models are inside the setup file (about 290 MB).
 4. Open **TalliUpper** from the Start menu. It opens at
    http://localhost:8520. Choose **Try included sample**, then
    **Read receipt**.
@@ -141,7 +141,7 @@ explain how to copy them. More about the installer:
 
 Receipts are messy, and every store prints them differently. If TalliUpper
 misreads one, please tell me. The
-[release notes](docs/RELEASE_NOTES_0.2.md#reporting-a-misread-receipt) explain
+[release notes](docs/RELEASE_NOTES_0.3.md#reporting-a-misread-receipt) explain
 what to send. Real receipts that were once misread become tests, so the same
 mistake doesn't come back.
 

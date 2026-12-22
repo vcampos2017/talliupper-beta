@@ -31,6 +31,11 @@
     "failed": [],
     "scored": 13
   },
+  "quiktrip/2026-12-09-pump-fuel-no-line-price": {
+    "status": "PASS",
+    "failed": [],
+    "scored": 12
+  },
   "rockler/2026-09-24-drill-bit-three-tax-lines": {
     "status": "KNOWN",
     "failed": [

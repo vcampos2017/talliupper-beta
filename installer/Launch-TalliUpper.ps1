@@ -8,8 +8,8 @@
     start_receipt_lens.bat and Start-TalliUpper.ps1.
 
       1. If this copy of TalliUpper is already running, just open the browser.
-      2. If the OCR packages are missing (setup was offline, or was cancelled),
-         install them in a visible window first.
+      2. If the OCR packages are missing or damaged (they ship inside the
+         setup file since RL-137), reinstall them in a visible window first.
       3. Start Streamlit hidden with pythonw.exe, wait until the port answers,
          then open the browser.
 
@@ -94,7 +94,10 @@ foreach ($name in 'PYTHONPATH', 'PYTHONHOME', 'PYTHONSTARTUP') {
 $env:PYTHONNOUSERSITE = '1'
 $env:PYTHONUTF8 = '1'
 $env:RECEIPT_DATA_DIR = Join-Path $DataRoot 'data'
-$env:PADDLE_PDX_CACHE_HOME = Join-Path $DataRoot 'models'
+# RL-137: the OCR models ship inside the install folder, so no download.
+$env:PADDLE_PDX_CACHE_HOME = Join-Path $InstallDir 'models'
+# Models are already here; skip PaddleX's start-up check of model websites.
+$env:PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK = 'True'
 $env:TALLIUPPER_INSTALLED = '1'
 
 $streamlitArgs = @(
@@ -102,7 +105,8 @@ $streamlitArgs = @(
     '--server.port', "$Port",
     '--server.address', 'localhost',
     '--server.headless', 'true',
-    '--browser.gatherUsageStats', 'false',
+    # Streamlit usage statistics: .streamlit\config.toml in the app folder
+    # decides (off unless the person changes it). RL-112.
     # Hide Streamlit's developer menu items (Deploy, Rerun, Clear cache) in
     # the installed copy. Git copies keep the default toolbar.
     '--client.toolbarMode', 'viewer'

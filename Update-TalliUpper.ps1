@@ -56,6 +56,28 @@ $Launcher = Join-Path $ProjectFolder 'start_receipt_lens.bat'
 $VenvPython = Join-Path $ProjectFolder '.venv\Scripts\python.exe'
 $ConsoleLog = Join-Path $ProjectFolder 'logs\streamlit-console.log'
 
+# ---------------------------------------------------------------- one run at a time
+# Two runs at once (a double tap on the Update tab, two browsers, or the tab
+# plus the desktop shortcut) interleave: both stop, pull and start TalliUpper,
+# the second one's Set-Content wipes the first one's log, and the merged log
+# can end in PROBLEM even though the update worked (12/13 update of #135).
+# Hold an exclusive handle on a lock file for the life of this run. Windows
+# releases it when this process exits, even after a crash, so a leftover file
+# never blocks the next update. Checked before the log is touched.
+$LockFolder = Join-Path $ProjectFolder 'logs'
+if (-not (Test-Path $LockFolder)) { New-Item -ItemType Directory -Path $LockFolder | Out-Null }
+try {
+    $script:UpdateLock = [System.IO.File]::Open(
+        (Join-Path $LockFolder 'update.lock'),
+        [System.IO.FileMode]::OpenOrCreate,
+        [System.IO.FileAccess]::ReadWrite,
+        [System.IO.FileShare]::None)
+} catch {
+    Write-Host 'ALREADY RUNNING: another TalliUpper update is in progress. This one did nothing; wait for it to finish.' -ForegroundColor Yellow
+    if ($PauseAtEnd) { [void](Read-Host 'Press Enter to close this window') }
+    exit 3
+}
+
 if ($LogFile) {
     $logFolder = Split-Path -Parent $LogFile
     if ($logFolder -and -not (Test-Path $logFolder)) { New-Item -ItemType Directory -Path $logFolder | Out-Null }
@@ -163,7 +185,7 @@ function Start-TalliUpperAgain {
 }
 
 function Update-Packages([string]$OldRev, [string]$NewRev) {
-    $changed = @(git -C $ProjectFolder diff --name-only $OldRev $NewRev -- 'requirements*.txt' 2>$null)
+    $changed = @(git -C $ProjectFolder diff --name-only $OldRev $NewRev -- 'requirements*.txt' 'constraints.txt' 2>$null)
     if ($changed.Count -eq 0) { return $true }
     Write-Step 'Package list changed; updating packages'
     $changed | ForEach-Object { Write-Note "changed: $_" }
@@ -171,7 +193,11 @@ function Update-Packages([string]$OldRev, [string]$NewRev) {
         Write-Note 'No .venv yet. start_receipt_lens.bat will install packages on first start.'
         return $true
     }
-    & $VenvPython -m pip install -r (Join-Path $ProjectFolder 'requirements.txt')
+    $pipArgs = @('-m', 'pip', 'install', '-r', (Join-Path $ProjectFolder 'requirements.txt'))
+    # RL-77: hold packages to the exact versions tested on the Dell.
+    $constraints = Join-Path $ProjectFolder 'constraints.txt'
+    if (Test-Path $constraints) { $pipArgs += @('-c', $constraints) }
+    & $VenvPython @pipArgs
     if ($LASTEXITCODE -ne 0) {
         Write-Problem 'Package install failed. Run start_receipt_lens.bat once to retry it.'
         return $false
@@ -179,7 +205,7 @@ function Update-Packages([string]$OldRev, [string]$NewRev) {
     # Refresh the same "ready" marker start_receipt_lens.bat uses, so it does
     # not reinstall again next time.
     Push-Location $ProjectFolder
-    cmd /c 'copy /b /y requirements.txt + requirements-local.txt + requirements-core.txt ".venv\.requirements_snapshot" >nul && copy /b /y ".venv\.requirements_snapshot" ".venv\.receipt_lens_ready" >nul'
+    cmd /c 'copy /b /y requirements.txt + requirements-local.txt + requirements-core.txt + constraints.txt ".venv\.requirements_snapshot" >nul && copy /b /y ".venv\.requirements_snapshot" ".venv\.receipt_lens_ready" >nul'
     Pop-Location
     Write-Ok 'Packages updated.'
     return $true

@@ -80,7 +80,8 @@ CREATE TABLE IF NOT EXISTS receipts (
     image_sha256 TEXT,
     extraction_method TEXT NOT NULL DEFAULT 'manual',
     created_at TEXT NOT NULL,
-    updated_at TEXT
+    updated_at TEXT,
+    duplicate_of INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS receipt_items (
@@ -110,6 +111,14 @@ CREATE TABLE IF NOT EXISTS receipt_sources (
     sha256 TEXT NOT NULL,
     created_at TEXT NOT NULL,
     UNIQUE(receipt_id, source_order)
+);
+
+CREATE TABLE IF NOT EXISTS duplicate_dismissals (
+    first_receipt_id INTEGER NOT NULL REFERENCES receipts(id) ON DELETE CASCADE,
+    second_receipt_id INTEGER NOT NULL REFERENCES receipts(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (first_receipt_id, second_receipt_id),
+    CHECK (first_receipt_id < second_receipt_id)
 );
 
 CREATE TABLE IF NOT EXISTS expense_categories (
@@ -153,6 +162,10 @@ CREATE INDEX IF NOT EXISTS idx_item_name_aliases_canonical_key
 ON item_name_aliases(canonical_key);
 """
 
+
+# SQL condition for receipts that count in totals, insights and exports.
+# Receipts the user marked as duplicates (RL-116) are kept but left out.
+ACTIVE_RECEIPT_CONDITION = "r.duplicate_of IS NULL"
 
 MAX_SOURCE_FILE_BYTES = 50 * 1024 * 1024
 MAX_RECEIPT_SOURCE_BYTES = 150 * 1024 * 1024
@@ -222,6 +235,16 @@ def initialize_database(database_path: str | Path) -> None:
             connection.execute(
                 "ALTER TABLE receipts ADD COLUMN updated_at TEXT"
             )
+        if "duplicate_of" not in columns:
+            # RL-116: a receipt the user marked as a duplicate keeps its data but
+            # is left out of totals, item insights and exports.
+            connection.execute(
+                "ALTER TABLE receipts ADD COLUMN duplicate_of INTEGER"
+            )
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_receipts_duplicate_of "
+            "ON receipts(duplicate_of)"
+        )
         connection.executemany(
             """
             INSERT OR IGNORE INTO expense_categories (
@@ -659,6 +682,7 @@ def list_receipts(database_path: str | Path) -> list[dict[str, Any]]:
             "currency": row["currency"],
             "confidence": row["confidence"],
             "method": row["extraction_method"],
+            "duplicate_of": row["duplicate_of"],
         }
         for row in rows
     ]
@@ -704,6 +728,7 @@ def get_receipt(database_path: str | Path, receipt_id: int) -> dict[str, Any] | 
         "extraction_method": receipt["extraction_method"],
         "created_at": receipt["created_at"],
         "updated_at": receipt["updated_at"],
+        "duplicate_of": receipt["duplicate_of"],
         "items": [
             {
                 "tax_marker": item["tax_marker"],
@@ -910,7 +935,7 @@ def export_csv(
     writer = csv.DictWriter(output, fieldnames=fieldnames)
     writer.writeheader()
 
-    conditions: list[str] = []
+    conditions: list[str] = [ACTIVE_RECEIPT_CONDITION]
     parameters: list[object] = []
     if start_date:
         conditions.append("r.transaction_date >= ?")
@@ -932,7 +957,7 @@ def export_csv(
             f"i.category IN ({','.join('?' for _ in categories)})"
         )
         parameters.extend(categories)
-    where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
+    where_clause = f"WHERE {' AND '.join(conditions)}"
 
     with connect(database_path) as connection:
         rows = connection.execute(
@@ -1017,7 +1042,7 @@ def export_receipt_summary_csv(
     writer = csv.DictWriter(output, fieldnames=fieldnames)
     writer.writeheader()
 
-    conditions: list[str] = []
+    conditions: list[str] = [ACTIVE_RECEIPT_CONDITION]
     parameters: list[object] = []
     if start_date:
         conditions.append("r.transaction_date >= ?")
@@ -1032,7 +1057,7 @@ def export_receipt_summary_csv(
             f"r.store_name IN ({','.join('?' for _ in stores)})"
         )
         parameters.extend(stores)
-    where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
+    where_clause = f"WHERE {' AND '.join(conditions)}"
 
     with connect(database_path) as connection:
         rows = connection.execute(
@@ -1101,7 +1126,7 @@ def export_personal_finance_csv(
     writer = csv.DictWriter(output, fieldnames=fieldnames)
     writer.writeheader()
 
-    conditions: list[str] = []
+    conditions: list[str] = [ACTIVE_RECEIPT_CONDITION]
     parameters: list[object] = []
     if start_date:
         conditions.append("r.transaction_date >= ?")
@@ -1116,7 +1141,7 @@ def export_personal_finance_csv(
             f"r.store_name IN ({','.join('?' for _ in stores)})"
         )
         parameters.extend(stores)
-    where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
+    where_clause = f"WHERE {' AND '.join(conditions)}"
 
     with connect(database_path) as connection:
         receipts = connection.execute(
@@ -1235,7 +1260,7 @@ def personal_finance_export_warnings(
     if stores is not None and not stores:
         return []
 
-    conditions: list[str] = []
+    conditions: list[str] = [ACTIVE_RECEIPT_CONDITION]
     parameters: list[object] = []
     if start_date:
         conditions.append("r.transaction_date >= ?")
@@ -1248,7 +1273,7 @@ def personal_finance_export_warnings(
             f"r.store_name IN ({','.join('?' for _ in stores)})"
         )
         parameters.extend(stores)
-    where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
+    where_clause = f"WHERE {' AND '.join(conditions)}"
 
     with connect(database_path) as connection:
         rows = connection.execute(
@@ -1374,7 +1399,7 @@ def expense_totals(
 ) -> list[dict[str, Any]]:
     """Filtered item spending, keeping currencies separate and prices in cents."""
     field = "i.name" if by_item else "i.category"
-    conditions: list[str] = []
+    conditions: list[str] = [ACTIVE_RECEIPT_CONDITION]
     parameters: list[object] = []
     if start_date:
         conditions.append("r.transaction_date >= ?")
@@ -1382,7 +1407,7 @@ def expense_totals(
     if end_date:
         conditions.append("r.transaction_date <= ?")
         parameters.append(end_date)
-    where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
+    where_clause = f"WHERE {' AND '.join(conditions)}"
     with connect(database_path) as connection:
         rows = connection.execute(
             f"""
@@ -1541,9 +1566,11 @@ def list_item_names(
     with connect(database_path) as connection:
         rows = connection.execute(
             """
-            SELECT name
-            FROM receipt_items
-            ORDER BY id
+            SELECT i.name
+            FROM receipt_items AS i
+            JOIN receipts AS r ON r.id = i.receipt_id
+            WHERE r.duplicate_of IS NULL
+            ORDER BY i.id
             """
         ).fetchall()
         aliases = {
@@ -1615,6 +1642,7 @@ def item_price_history(
                 i.package_unit
             FROM receipt_items AS i
             JOIN receipts AS r ON r.id = i.receipt_id
+            WHERE r.duplicate_of IS NULL
             ORDER BY
                 r.transaction_date IS NULL,
                 r.transaction_date,
@@ -1992,6 +2020,12 @@ def delete_receipt(
                     f".deleting-RL-{receipt_id:06d}-{uuid.uuid4().hex}"
                 )
                 _replace_with_retry(receipt_directory, quarantine_directory)
+            # A receipt marked as a duplicate of this one becomes the only copy,
+            # so it must count again (RL-116).
+            connection.execute(
+                "UPDATE receipts SET duplicate_of = NULL WHERE duplicate_of = ?",
+                (receipt_id,),
+            )
             connection.execute("DELETE FROM receipts WHERE id = ?", (receipt_id,))
             connection.commit()
         except Exception:

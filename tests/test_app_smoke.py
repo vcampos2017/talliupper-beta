@@ -395,6 +395,90 @@ def test_exact_duplicate_can_update_saved_receipt_corrections(
     )
 
 
+
+def test_discard_on_already_saved_review_leaves_saved_receipt(
+    tmp_path, monkeypatch
+) -> None:
+    from receipt_reader.database import get_receipt, initialize_database, save_receipt
+    from receipt_reader.models import ReceiptExtraction, ReceiptItem
+
+    monkeypatch.setenv("RECEIPT_DATA_DIR", str(tmp_path))
+    database = tmp_path / "receipts.db"
+    initialize_database(database)
+    original = ReceiptExtraction(
+        store_name="Great Clips",
+        transaction_date="2026-09-14",
+        currency="USD",
+        items=[
+            ReceiptItem(
+                name="Haircut", category="Personal Care", quantity=1,
+                unit_price=20.0, discount=None, line_total=20.0,
+            )
+        ],
+        subtotal=20.0, tax=0.0, total=20.0, confidence=0.99, notes=[],
+    )
+    receipt_id = save_receipt(database, original, image_sha256="discard-dup")
+    changed = original.model_copy(deep=True)
+    changed.items[0].category = "Groceries"
+
+    app = AppTest.from_file(
+        Path(__file__).parents[1] / "app.py", default_timeout=30
+    ).run()
+    app.session_state["active_receipt"] = changed.model_dump()
+    app.session_state["receipt_version"] = 1
+    app.session_state["active_image_hash"] = "discard-dup"
+    app.session_state["active_method"] = "local-paddleocr"
+    app.run()
+
+    assert not any(b.label == "Yes, discard" for b in app.button)
+    next(b for b in app.button if b.label == "Discard this review").click().run()
+
+    assert not app.exception
+    assert "active_receipt" not in app.session_state
+    reference = f"RL-{receipt_id:06d}"
+    assert any(
+        f"Review discarded. {reference} was not changed." in m.value
+        for m in app.success
+    )
+    saved = get_receipt(database, receipt_id)
+    assert saved is not None
+    assert {item["category"] for item in saved["items"]} == {"Personal Care"}
+
+
+def test_discard_unsaved_review_asks_first(tmp_path, monkeypatch) -> None:
+    from receipt_reader.database import list_receipts
+    from receipt_reader.models import ReceiptItem, blank_receipt
+
+    monkeypatch.setenv("RECEIPT_DATA_DIR", str(tmp_path))
+    app = AppTest.from_file(
+        Path(__file__).parents[1] / "app.py", default_timeout=30
+    ).run()
+    receipt = blank_receipt()
+    receipt.items = [
+        ReceiptItem(name="Haircut", quantity=1, unit_price=20.0, discount=None, line_total=20.0)
+    ]
+    receipt.subtotal, receipt.tax, receipt.total = 20.0, 0.0, 20.0
+    app.session_state["active_receipt"] = receipt.model_dump()
+    app.session_state["receipt_version"] = 1
+    app.session_state["active_image_hash"] = "discard-unsaved"
+    app.session_state["active_method"] = "local-paddleocr"
+    app.run()
+
+    next(b for b in app.button if b.label == "Discard this review").click().run()
+    assert "active_receipt" in app.session_state
+    next(b for b in app.button if b.label == "Keep reviewing").click().run()
+    assert "active_receipt" in app.session_state
+    assert not any(b.label == "Yes, discard" for b in app.button)
+
+    next(b for b in app.button if b.label == "Discard this review").click().run()
+    next(b for b in app.button if b.label == "Yes, discard").click().run()
+
+    assert not app.exception
+    assert "active_receipt" not in app.session_state
+    assert any("Review discarded. Nothing was saved." in m.value for m in app.success)
+    assert list_receipts(tmp_path / "receipts.db") == []
+
+
 def test_deleting_selected_receipt_refreshes_selector(tmp_path, monkeypatch):
     from receipt_reader.database import (
         initialize_database,
@@ -1796,3 +1880,241 @@ def test_saved_merchant_edit_refreshes_selector_and_preserves_receipt(tmp_path, 
     app.run()
     assert not app.exception
     assert 'Five Below' in next(s for s in app.selectbox if s.label == 'Open saved receipt').options[0]
+
+
+def test_restored_review_keeps_receipt_photo_when_uploader_is_empty(
+    tmp_path, monkeypatch
+) -> None:
+    """RL-107: after an idle phone reconnects, the photo stays beside the review."""
+
+    from receipt_reader.models import ReceiptItem, blank_receipt
+
+    sample = Path(__file__).parents[1] / "sample_data" / "sample_receipt.png"
+    monkeypatch.setenv("RECEIPT_DATA_DIR", str(tmp_path))
+    app = AppTest.from_file(
+        Path(__file__).parents[1] / "app.py", default_timeout=30
+    ).run()
+    assert not any("No need to upload it again" in c.value for c in app.caption)
+
+    receipt = blank_receipt()
+    receipt.items = [
+        ReceiptItem(name="Unleaded", quantity=1, unit_price=30.0, discount=None, line_total=30.0)
+    ]
+    receipt.subtotal, receipt.tax, receipt.total = 30.0, 0.0, 30.0
+    app.session_state["active_receipt"] = receipt.model_dump()
+    app.session_state["receipt_version"] = "gas-job_1"
+    app.session_state["active_image_hash"] = "gas-receipt-image"
+    app.session_state["active_method"] = "local-paddleocr"
+    app.session_state["active_source_files"] = [
+        {
+            "filename": "gas.png",
+            "media_type": "image/png",
+            "data": sample.read_bytes(),
+        }
+    ]
+    app.run()
+
+    assert not app.exception
+    assert not app.error
+    assert any("No need to upload it again" in c.value for c in app.caption)
+
+
+def test_start_another_receipt_deletes_the_stored_upload(
+    tmp_path, monkeypatch
+) -> None:
+    from receipt_reader.jobs import (
+        _set_job_stage,
+        create_local_receipt_job,
+        get_receipt_job,
+        get_receipt_job_sources,
+    )
+    from receipt_reader.models import ReceiptItem, blank_receipt
+
+    monkeypatch.setenv("RECEIPT_DATA_DIR", str(tmp_path))
+    database = tmp_path / "receipts.db"
+    job_id, _ = create_local_receipt_job(
+        database,
+        image_hash="discard-from-app",
+        prepared_pages=[b"prepared"],
+        language="en",
+        source_files=[
+            {"filename": "r.jpg", "media_type": "image/jpeg", "data": b"photo"}
+        ],
+    )
+    _set_job_stage(database, job_id, status="review", stage="Review", message="ready")
+    app = AppTest.from_file(
+        Path(__file__).parents[1] / "app.py", default_timeout=30
+    )
+    app.query_params["job"] = job_id
+    app.run()
+    receipt = blank_receipt()
+    receipt.items = [
+        ReceiptItem(name="Haircut", quantity=1, unit_price=20.0, discount=None, line_total=20.0)
+    ]
+    receipt.subtotal, receipt.tax, receipt.total = 20.0, 0.0, 20.0
+    app.session_state["active_receipt"] = receipt.model_dump()
+    app.session_state["receipt_version"] = 1
+    app.session_state["restored_receipt_job"] = job_id
+    app.run()
+
+    next(
+        button for button in app.button
+        if button.label == "Start another receipt"
+    ).click().run()
+
+    assert not app.exception
+    job = get_receipt_job(database, job_id)
+    assert job is not None
+    assert job["status"] == "discarded"
+    assert get_receipt_job_sources(database, job_id) == []
+
+
+def _unfinished_review_job(database, image_hash: str = "left-open") -> str:
+    from receipt_reader.jobs import _set_job_stage, create_local_receipt_job
+    from receipt_reader.models import ReceiptItem, blank_receipt
+
+    sample = Path(__file__).parents[1] / "sample_data" / "sample_receipt.png"
+    receipt = blank_receipt()
+    receipt.store_name = "QuikTrip"
+    receipt.items = [
+        ReceiptItem(name="Unleaded", quantity=1, unit_price=30.0, discount=None, line_total=30.0)
+    ]
+    receipt.subtotal, receipt.tax, receipt.total = 30.0, 0.0, 30.0
+    job_id, _ = create_local_receipt_job(
+        database,
+        image_hash=image_hash,
+        prepared_pages=[sample.read_bytes()],
+        language="en",
+        source_files=[
+            {"filename": "IMG_9614.png", "media_type": "image/png", "data": sample.read_bytes()}
+        ],
+    )
+    _set_job_stage(
+        database, job_id, status="review", stage="Waiting for review", message="ready",
+        result={
+            "receipt": receipt.model_dump(mode="json"),
+            "image_hash": image_hash,
+            "extraction_method": "local-paddleocr",
+            "ocr_text": "",
+            "line_decisions": [],
+            "missing_item_candidates": [],
+        },
+    )
+    return job_id
+
+
+def test_page_opened_without_job_number_offers_to_resume_review(
+    tmp_path, monkeypatch
+) -> None:
+    """RL-107: a bookmark or dropped Safari tab can still get back to the review."""
+
+    monkeypatch.setenv("RECEIPT_DATA_DIR", str(tmp_path))
+    job_id = _unfinished_review_job(tmp_path / "receipts.db")
+    app = AppTest.from_file(
+        Path(__file__).parents[1] / "app.py", default_timeout=30
+    ).run()
+
+    assert not app.exception
+    assert "active_receipt" not in app.session_state
+    assert any("Unfinished receipts (1)" in md.value for md in app.markdown)
+    assert any("QuikTrip" in md.value and "$30.00" in md.value for md in app.markdown)
+
+    app.button(key=f"resume_job_{job_id}").click().run()
+
+    assert not app.exception
+    assert app.query_params["job"] == [job_id] or app.query_params["job"] == job_id
+    assert "active_receipt" in app.session_state
+    assert any("No need to upload it again" in c.value for c in app.caption)
+    assert not any("Unfinished receipts" in md.value for md in app.markdown)
+
+
+def test_unfinished_review_can_be_discarded_from_the_list(
+    tmp_path, monkeypatch
+) -> None:
+    from receipt_reader.jobs import get_receipt_job, get_receipt_job_sources
+
+    monkeypatch.setenv("RECEIPT_DATA_DIR", str(tmp_path))
+    database = tmp_path / "receipts.db"
+    job_id = _unfinished_review_job(database)
+    app = AppTest.from_file(
+        Path(__file__).parents[1] / "app.py", default_timeout=30
+    ).run()
+
+    app.button(key=f"discard_job_{job_id}").click().run()
+
+    assert not app.exception
+    assert get_receipt_job(database, job_id)["status"] == "discarded"
+    assert get_receipt_job_sources(database, job_id) == []
+    assert not any("Unfinished receipts" in md.value for md in app.markdown)
+
+
+def test_unfinished_list_shows_true_total_and_discards_older_ones(
+    tmp_path, monkeypatch
+) -> None:
+    import sqlite3
+
+    from receipt_reader.jobs import count_unfinished_receipt_jobs
+
+    monkeypatch.setenv("RECEIPT_DATA_DIR", str(tmp_path))
+    database = tmp_path / "receipts.db"
+    old_ids = [_unfinished_review_job(database, f"old-{n}") for n in range(12)]
+    today_id = _unfinished_review_job(database, "today")
+    with sqlite3.connect(database) as connection:
+        connection.executemany(
+            "UPDATE receipt_processing_jobs SET created_at = ? WHERE id = ?",
+            [("2026-12-01T22:00:00+00:00", job_id) for job_id in old_ids],
+        )
+    app = AppTest.from_file(
+        Path(__file__).parents[1] / "app.py", default_timeout=30
+    ).run()
+
+    assert any("Unfinished receipts (13)" in md.value for md in app.markdown)
+    assert any("newest 10 of 13" in c.value for c in app.caption)
+    bulk = app.button(key="discard_older_unfinished")
+    assert bulk.disabled
+
+    app.checkbox(key="confirm_discard_older_unfinished").check().run()
+    app.button(key="discard_older_unfinished").click().run()
+
+    assert not app.exception
+    assert count_unfinished_receipt_jobs(database) == 1
+    assert any("Discarded 12 older" in s.value for s in app.success)
+    assert any("Unfinished receipts (1)" in md.value for md in app.markdown)
+    assert app.button(key=f"resume_job_{today_id}")
+
+
+def test_case_files_status_label_and_add_to_case_files(tmp_path, monkeypatch) -> None:
+    """RL-114: Case Files receipts show their origin and can be added from the page."""
+
+    import json
+    import sqlite3
+
+    import receipt_reader.case_files as case_files
+    from receipt_reader.jobs import ORIGIN_CASE_FILES
+
+    folder = tmp_path / "Case Files"
+    monkeypatch.setenv("RECEIPT_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("TALLIUPPER_CASE_FILES", "1")
+    monkeypatch.setattr(case_files, "SCAN_INTERVAL_SECONDS", 3600)
+    monkeypatch.setattr(case_files, "submit_local_receipt_job", lambda *_: True)
+    (tmp_path / "settings.json").write_text(
+        json.dumps({"case_files_folder": str(folder)}), encoding="utf-8"
+    )
+    database = tmp_path / "receipts.db"
+    job_id = _unfinished_review_job(database)
+    with sqlite3.connect(database) as connection:
+        connection.execute(
+            "UPDATE receipt_processing_jobs SET origin = ? WHERE id = ?",
+            (ORIGIN_CASE_FILES, job_id),
+        )
+
+    app = AppTest.from_file(
+        Path(__file__).parents[1] / "app.py", default_timeout=30
+    ).run()
+
+    assert not app.exception
+    assert folder.is_dir()
+    assert any("Talli's Case Files:** 1 waiting for review" in c.value for c in app.caption)
+    assert any("From Case Files · QuikTrip" in md.value for md in app.markdown)
+    assert any(t.label == "Read receipts from Talli's Case Files folder" for t in app.sidebar.toggle)
+    assert app.button(key="add_to_case_files").disabled

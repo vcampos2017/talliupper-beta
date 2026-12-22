@@ -251,3 +251,23 @@ def test_app_says_so_when_update_script_does_not_start(tmp_path, monkeypatch):
     assert not app.exception
     assert any("did not start" in e.value for e in app.error)
     assert not any("Restarting now" in w.value for w in app.warning)
+
+
+def test_update_already_running_reads_the_launch_log(tmp_path):
+    assert not self_update.update_already_running(tmp_path)
+    (tmp_path / "logs").mkdir()
+    launch_log = tmp_path / "logs" / "last-update-launch.log"
+    launch_log.write_text(
+        "ALREADY RUNNING: another TalliUpper update is in progress. This one did nothing.\r\n",
+        encoding="utf-8",
+    )
+    assert self_update.update_already_running(tmp_path)
+    launch_log.write_text("Some other PowerShell error\r\n", encoding="utf-8")
+    assert not self_update.update_already_running(tmp_path)
+
+
+def test_update_script_takes_its_lock_before_touching_the_log():
+    script = (Path(__file__).resolve().parents[1] / "Update-TalliUpper.ps1").read_text(encoding="utf-8")
+    lock = script.index("[System.IO.FileShare]::None")
+    assert lock < script.index("Set-Content -Path $LogFile")
+    assert self_update.ALREADY_RUNNING_MARKER in script

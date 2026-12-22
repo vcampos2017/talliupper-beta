@@ -30,7 +30,7 @@ def test_launcher_reinstalls_when_requirements_change() -> None:
     # older environment still imports the original core packages.
     snapshot = (
         'copy /b /y requirements.txt + requirements-local.txt + requirements-core.txt '
-        '".venv\\.requirements_snapshot"'
+        '+ constraints.txt ".venv\\.requirements_snapshot"'
     )
     assert snapshot in LAUNCHER
     assert 'fc /b ".venv\\.requirements_snapshot" ".venv\\.receipt_lens_ready"' in LAUNCHER
