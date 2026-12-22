@@ -69,7 +69,8 @@ if not exist ".venv\Scripts\python.exe" (
 
 rem The ready marker holds a copy of the requirements files from the last
 rem install, so an update that adds or changes a package reinstalls once.
-copy /b /y requirements.txt + requirements-local.txt + requirements-core.txt ".venv\.requirements_snapshot" >nul
+rem constraints.txt holds the exact versions tested on the Dell (RL-77).
+copy /b /y requirements.txt + requirements-local.txt + requirements-core.txt + constraints.txt ".venv\.requirements_snapshot" >nul
 if errorlevel 1 goto :error
 
 if exist ".venv\.receipt_lens_ready" (
@@ -89,7 +90,7 @@ if not exist ".venv\.receipt_lens_ready" (
     ".venv\Scripts\python.exe" -m pip install --upgrade pip
     if errorlevel 1 goto :error
     echo Installing TalliUpper and the local OCR engine. This can take several minutes...
-    ".venv\Scripts\python.exe" -m pip install -r requirements.txt
+    ".venv\Scripts\python.exe" -m pip install -r requirements.txt -c constraints.txt
     if errorlevel 1 goto :error
     copy /b /y ".venv\.requirements_snapshot" ".venv\.receipt_lens_ready" >nul
 )

@@ -11,6 +11,7 @@ from PIL import Image
 
 from .local_ocr import OcrLine, OcrResult, extract_text_locally
 from .ocr_diagnostic import DiagnosticPipelineError, OcrDiagnosticTrace
+from .page_order import order_pages
 from .parser import (
     ParseResult,
     amount_at_end,
@@ -422,8 +423,8 @@ def process_receipt_pages_locally(
     """Read ordered images as consecutive sections of one receipt.
 
     Page coordinates are offset before parsing so OCR rows from separate images
-    cannot be accidentally merged. The caller must provide pages from top to
-    bottom.
+    cannot be accidentally merged. Pages are put in reading order from their
+    content (RL-125); without clear clues the given order is kept.
     """
 
     if not image_pages:
@@ -437,18 +438,36 @@ def process_receipt_pages_locally(
     overlap_lines_removed = 0
 
     try:
+      page_results = []
+      dimensions = []
       for image_bytes in image_pages:
         try:
             with Image.open(BytesIO(image_bytes)) as image:
-                trace.image_dimensions.append(image.size)
+                dimensions.append(image.size)
         except Exception:
-            pass
+            dimensions.append(None)
         page = extract_text_locally(image_bytes, language=language)
         engines.append(page.engine)
-        page_lines = list(page.lines)
+        page_results.append(list(page.lines))
+
+      # Like puzzle pieces: order the images from what they show (RL-125).
+      page_order = order_pages(page_results)
+      trace.image_dimensions.extend(
+          dimensions[index] for index in page_order.order if dimensions[index] is not None
+      )
+      previous_index: int | None = None
+      for index in page_order.order:
+        page_lines = page_results[index]
         overlap_size = _boundary_overlap_size(previous_page_lines, page_lines)
-        overlap_lines_removed += overlap_size
         lines_to_add = page_lines[overlap_size:]
+        repeated = page_order.overlaps.get((previous_index, index), ())
+        if not overlap_size and repeated:
+            # The repeat starts below screen clutter (status bar, page title),
+            # so drop exactly the matched rows.
+            repeated_ids = {id(line) for line in repeated}
+            lines_to_add = [line for line in page_lines if id(line) not in repeated_ids]
+            overlap_size = len(page_lines) - len(lines_to_add)
+        overlap_lines_removed += overlap_size
         page_bottom = max((line.box[3] for line in page_lines if line.box is not None), default=0)
         for line in lines_to_add:
             box = line.box
@@ -459,6 +478,7 @@ def process_receipt_pages_locally(
             combined_lines.append(OcrLine(text=line.text, confidence=line.confidence, box=box))
         y_offset += max(page_bottom, 1) + 100
         previous_page_lines = page_lines
+        previous_index = index
       engine = engines[0] if len(set(engines)) == 1 else " + ".join(dict.fromkeys(engines))
       if len(image_pages) > 1:
           engine = f"{engine}; {len(image_pages)} ordered images"
@@ -468,6 +488,13 @@ def process_receipt_pages_locally(
       trace.merged_origins = [{"origin": "standard", "standard_line": index + 1} for index in range(len(ocr_result.lines))]
       trace.stage = "parsing_standard_ocr"
       parsed_result = parse_receipt(ocr_result.lines)
+      if page_order.changed:
+          parsed_result.receipt.notes.append(
+              "Talli put the images in a different order by matching their "
+              "content (start, end, overlapping rows, screenshot time): read as "
+              + ", ".join(f"image {index + 1}" for index in page_order.order)
+              + ". Check the item order against the photos."
+          )
       if overlap_lines_removed:
           parsed_result.receipt.notes.append(
               f"Removed {overlap_lines_removed} repeated OCR lines where consecutive "

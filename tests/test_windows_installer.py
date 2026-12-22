@@ -41,7 +41,8 @@ def test_receipts_live_outside_the_install_folder() -> None:
     assert data_root in LAUNCH
     assert data_root in PACKAGES
     assert r"$env:RECEIPT_DATA_DIR = Join-Path $DataRoot 'data'" in LAUNCH
-    assert r"$env:PADDLE_PDX_CACHE_HOME = Join-Path $DataRoot 'models'" in LAUNCH
+    # RL-137: the OCR models ship inside the install folder.
+    assert r"$env:PADDLE_PDX_CACHE_HOME = Join-Path $InstallDir 'models'" in LAUNCH
     # {localappdata}\TalliUpper is not inside {localappdata}\Programs\TalliUpper.
     assert r"ExpandConstant('{localappdata}\TalliUpper')" in ISS
 
@@ -75,7 +76,6 @@ def test_installed_copy_uses_its_own_port_on_this_computer_only() -> None:
     assert "-LocalPort 8501" not in LAUNCH
     assert "'--server.address', 'localhost'" in LAUNCH
     assert "'--server.headless', 'true'" in LAUNCH
-    assert "'--browser.gatherUsageStats', 'false'" in LAUNCH
     assert "'--client.toolbarMode', 'viewer'" in LAUNCH
 
 
@@ -133,14 +133,59 @@ def test_build_checks_the_python_download() -> None:
     assert f'#define PythonVersion "{version}"' in ISS
 
 
+def _icon_line(name: str) -> str:
+    lines = [line for line in _section("Icons").splitlines() if line.startswith(f'Name: "{name}"')]
+    assert len(lines) == 1, f"shortcut {name} missing"
+    return lines[0]
+
+
 def test_shortcuts_and_tasks() -> None:
     icons = _section("Icons")
-    assert r"{autoprograms}\{#AppName}\{#AppName}" in icons
-    assert r"{autoprograms}\{#AppName}\Stop TalliUpper" in icons
+    # RL-113: the start shortcut says what it does, next to "Stop TalliUpper".
+    start = _icon_line(r"{autoprograms}\{#AppName}\Start TalliUpper")
+    stop = _icon_line(r"{autoprograms}\{#AppName}\Stop TalliUpper")
+    assert "{#LaunchParams}" in start
+    assert "{#StopShortcutParams}" in stop
+    assert r"{autoprograms}\{#AppName}\{#AppName}" not in icons
+    desktop = _icon_line(r"{autodesktop}\Start TalliUpper")
+    assert "Tasks: desktopicon" in desktop and r"{app}\talliupper-start.ico" in desktop
     assert "Tasks: desktopicon" in icons
     assert "{userstartup}" in icons and "-NoBrowser" in icons
     tasks = _section("Tasks")
     assert tasks.count("Flags: unchecked") == 2
+
+
+def test_upgrade_removes_the_old_start_shortcut() -> None:
+    """RL-113: 0.2.0 named the start shortcut just "TalliUpper"."""
+    install_delete = _section("InstallDelete")
+    assert r'Type: files; Name: "{autoprograms}\{#AppName}\{#AppName}.lnk"' in install_delete
+    assert r'Type: files; Name: "{autodesktop}\{#AppName}.lnk"; Tasks: desktopicon' in install_delete
+    assert "'Old \"TalliUpper\" Start menu shortcut still there'" in WORKFLOW
+
+
+def test_start_and_stop_shortcuts_have_their_own_icons() -> None:
+    from PIL import Image
+
+    files = _section("Files")
+    for kind in ("start", "stop"):
+        assert f'Source: "talliupper-{kind}.ico"; DestDir: "{{app}}"' in files
+        with Image.open(INSTALLER / f"talliupper-{kind}.ico") as icon:
+            assert {(16, 16), (32, 32), (48, 48), (256, 256)} <= set(icon.info["sizes"])
+    assert r"{app}\talliupper-start.ico" in _icon_line(r"{autoprograms}\{#AppName}\Start TalliUpper")
+    assert r"{app}\talliupper-stop.ico" in _icon_line(r"{autoprograms}\{#AppName}\Stop TalliUpper")
+
+
+def test_stop_shortcut_says_whether_it_stopped() -> None:
+    """RL-113: the shortcut runs hidden, so Stop shows a message box instead."""
+    assert "[switch]$ShowMessage" in STOP
+    assert "'TalliUpper stopped." in STOP
+    assert "'TalliUpper was not running.'" in STOP
+    assert "MessageBox]::Show(" in STOP
+    assert "#define StopShortcutParams StopParams + ' -ShowMessage'" in ISS
+    # Setup, uninstall and CI must never wait for someone to click OK.
+    assert "-ShowMessage" not in _section("UninstallRun")
+    assert "RunTool('Stop-TalliUpper.ps1', ''," in ISS
+    assert "-ShowMessage" not in WORKFLOW
 
 
 def test_update_tab_stays_hidden_on_installed_copies() -> None:
@@ -165,3 +210,53 @@ def test_no_psscriptroot_in_param_defaults() -> None:
     for script in (LAUNCH, PACKAGES, STOP):
         params = re.search(r"param\((.*?)\n\)", script, re.S).group(1)
         assert "$PSScriptRoot" not in params
+
+
+def test_usage_stats_off_by_default_and_the_person_can_opt_in() -> None:
+    """RL-112: config.toml decides, ships off, and an update keeps their choice."""
+    config = (ROOT / ".streamlit" / "config.toml").read_text(encoding="utf-8")
+    assert re.search(r"^\[browser\]\s*\ngatherUsageStats = false$", config, re.M)
+    assert "gatherUsageStats" not in LAUNCH
+    assert "-WorkingDirectory $AppFolder" in LAUNCH
+    assert (
+        r'Source: "..\.streamlit\config.toml"; DestDir: "{app}\app\.streamlit"; '
+        "Flags: onlyifdoesntexist"
+    ) in ISS
+
+
+def test_setup_file_is_standalone_and_downloads_nothing() -> None:
+    """RL-137: Microsoft Store policy 10.2.9 needs an offline installer."""
+    files = _section("Files")
+    # Packages are installed into the private Python at build time, with the
+    # same script setup runs, so the "packages ready" marker matches.
+    assert "Install-Packages.ps1" in BUILD
+    assert "-InstallDir $BuildFolder -AppFolder $RepoRoot" in BUILD
+    assert "'.talliupper_packages_ready'" in BUILD
+    assert 'Source: "build\\python\\*"; DestDir: "{app}\\python"' in files
+    # OCR models for every receipt language the app offers.
+    app_py = (ROOT / "app.py").read_text(encoding="utf-8")
+    languages = re.search(r"^LANGUAGES = \{(.*?)\}", app_py, re.M).group(1)
+    codes = re.findall(r'": "([a-z]+)"', languages)
+    build_codes = re.search(r"\$OcrLanguages = @\((.*?)\)", BUILD).group(1)
+    assert sorted(codes) == sorted(re.findall(r"'([a-z]+)'", build_codes))
+    assert 'Source: "build\\models\\*"; DestDir: "{app}\\models"' in files
+    assert r"$ModelsFolder = Join-Path $InstallDir 'models'" in PACKAGES
+    assert "$env:PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK = 'True'" in LAUNCH
+    # Setup only checks the bundled packages; no 1 GB download wording.
+    assert "Downloading the local OCR engine" not in ISS
+    assert "-SkipModels" in ISS
+    info = (INSTALLER / "setup-info.txt").read_text(encoding="utf-8")
+    assert "does not need an internet connection" in info
+    # CI proves it with the installed Python blocked from the internet.
+    assert "-Direction Outbound -Action Block" in WORKFLOW
+    assert "TalliUpper packages are already installed." in WORKFLOW
+    assert "TalliUpper packages are already installed." in PACKAGES
+    assert "Offline OCR ok" in WORKFLOW
+
+
+def test_upgrade_replaces_the_bundled_python_and_models() -> None:
+    """RL-137: packages dropped in a newer version must not linger."""
+    install_delete = _section("InstallDelete")
+    assert 'Type: filesandordirs; Name: "{app}\\python"\n' in install_delete
+    assert 'Type: filesandordirs; Name: "{app}\\models"' in install_delete
+    assert "LZMAUseSeparateProcess=yes" in _section("Setup")

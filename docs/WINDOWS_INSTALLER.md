@@ -18,25 +18,32 @@ first time. That is expected.
 
 ## What setup does
 
-1. Copies TalliUpper and a private Python 3.12 (about 30 MB) to
-   `%LOCALAPPDATA%\Programs\TalliUpper`. No administrator prompt.
-2. Downloads the Python packages, including the local OCR engine (about 1 GB),
-   at the exact versions in `constraints.txt`. A window shows the progress.
-   This takes about 5 to 10 minutes the first time.
-3. Downloads the English OCR models once, so the first receipt is faster.
-4. Adds a **TalliUpper** and a **Stop TalliUpper** shortcut to the Start menu.
-   A desktop shortcut and "start when I sign in" are optional checkboxes.
+Setup is standalone (RL-137): it needs no internet connection, and nothing
+is downloaded during setup or when TalliUpper reads its first receipt. The
+Microsoft Store requires this (policy 10.2.9).
 
-If the download fails (no internet), setup still finishes and TalliUpper
-installs the packages the first time it is opened.
+1. Copies TalliUpper, a private Python 3.12 with every package already
+   installed (the local OCR engine included, at the exact versions in
+   `constraints.txt`), and the OCR models for English, Spanish and Portuguese
+   to `%LOCALAPPDATA%\Programs\TalliUpper`. No administrator prompt.
+2. Checks that the packages load (about a minute, no window). If they somehow
+   don't, it repairs them with pip, which is the only step that needs internet.
+3. Adds **Start TalliUpper** (green GO sign) and **Stop TalliUpper** (red
+   STOP sign) to the Start menu. A **Start TalliUpper** desktop shortcut
+   and "start when I sign in" are optional checkboxes. Setup 0.2.0 named the
+   start shortcuts just **TalliUpper**; newer setup files remove the old Start
+   menu one, and the old desktop one when the desktop box is ticked.
+
+If that check fails, setup still finishes and TalliUpper tries the repair
+again the first time it is opened.
 
 ## Where things live
 
 | What | Folder | On uninstall |
 | --- | --- | --- |
-| App, private Python, packages | `%LOCALAPPDATA%\Programs\TalliUpper` | Removed |
+| App, private Python, packages, OCR models | `%LOCALAPPDATA%\Programs\TalliUpper` | Removed |
 | Receipts, settings | `%LOCALAPPDATA%\TalliUpper\data` | Kept, unless the person chooses to delete them |
-| OCR models | `%LOCALAPPDATA%\TalliUpper\models` | Same as receipts |
+| OCR models from setup files before RL-137 | `%LOCALAPPDATA%\TalliUpper\models` | Same as receipts (no longer used) |
 | Logs | `%LOCALAPPDATA%\TalliUpper\logs` | Same as receipts |
 
 The app reads the data folder from `RECEIPT_DATA_DIR` and PaddleOCR reads the
@@ -45,14 +52,23 @@ models folder from `PADDLE_PDX_CACHE_HOME`; `Launch-TalliUpper.ps1` sets both.
 ## How the installed copy runs
 
 - It opens at <http://localhost:8520> and listens on this computer only. A Git
-  copy keeps using port 8501, so both can be on the same computer.
+  copy keeps using port 8501, so both can be on the same computer. To reach it
+  from a phone, use Tailscale HTTPS (`tailscale serve --bg 8520`), which hands
+  requests to it on the computer itself; see [PHONE_ACCESS.md](PHONE_ACCESS.md).
 - It runs hidden with `pythonw.exe`. Use **Stop TalliUpper** in the Start menu
-  to stop it.
+  to stop it. A small window then says "TalliUpper stopped" or "TalliUpper was
+  not running". Setup and uninstall stop it without showing that window.
+- The shortcut icons are made from `talliupper.ico` by
+  `python scripts/make_shortcut_icons.py`. Run it again if the logo changes.
 - Streamlit's developer menu items (**Deploy**, **Rerun**, **Clear cache**)
   are hidden with `--client.toolbarMode viewer`. A Git copy keeps them.
+- Streamlit's anonymous usage statistics are off, set in
+  `app\.streamlit\config.toml` inside the install folder. To opt in, change
+  `gatherUsageStats = false` to `true` and restart TalliUpper. Setup keeps
+  that file as it is when you install a newer version.
 - The Git-based Update tab is hidden (there is no `.git` folder). To update,
-  run a newer setup file. Setup stops TalliUpper, replaces the app files and
-  reinstalls packages only if the package list changed.
+  run a newer setup file. Setup stops TalliUpper and replaces the app files,
+  the private Python with its packages, and the OCR models. Receipts stay.
 
 ## Building
 
@@ -63,10 +79,16 @@ GitHub builds and tests the setup file in
 - By hand: Actions > windows-installer > Run workflow.
 - When a GitHub release is published, the tested setup file is attached to it.
 
-The workflow installs the setup file silently on a clean Windows runner,
-checks the packages load, starts TalliUpper, checks the page answers, stops
+The workflow blocks the installed Python from the internet with a Windows
+Firewall rule, installs the setup file silently on a clean Windows runner,
+checks setup used the bundled packages, reads the sample receipt in all three
+languages, checks the packages load, starts TalliUpper, checks the page answers, stops
 it, uninstalls it, and checks a stand-in receipt file was kept. Download the
 setup file from the run's **Artifacts** section.
+
+`build.ps1` installs the packages and downloads the OCR models while it
+builds, so the build computer needs internet (about 1 GB) and the setup file
+is several hundred MB.
 
 To build on a Windows computer with [Inno Setup 6](https://jrsoftware.org/isdl.php):
 

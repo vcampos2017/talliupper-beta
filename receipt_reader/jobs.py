@@ -117,9 +117,67 @@ def _terminal(job_id: str, stage: str, message: str) -> None:
     )
 
 
+CLOSED_JOB_STATUSES = ("finished", "discarded")
+
+
+# RL-114: where a job came from. "upload" is the Read receipt page;
+# "case_files" is a file picked up from Talli's Case Files folder.
+ORIGIN_UPLOAD = "upload"
+ORIGIN_CASE_FILES = "case_files"
+# RL-129: a saved receipt read again from its archived originals; origin_path
+# holds the saved receipt id.
+ORIGIN_REPROCESS = "reprocess"
+
+
+def _add_missing_job_columns(connection: sqlite3.Connection) -> None:
+    """Additive migration: older databases gain the RL-114 origin columns
+    and the RL-122 AI second opinion column."""
+
+    columns = {
+        str(row["name"])
+        for row in connection.execute("PRAGMA table_info(receipt_processing_jobs)")
+    }
+    if "origin" not in columns:
+        connection.execute(
+            "ALTER TABLE receipt_processing_jobs "
+            f"ADD COLUMN origin TEXT NOT NULL DEFAULT '{ORIGIN_UPLOAD}'"
+        )
+    if "origin_path" not in columns:
+        connection.execute(
+            "ALTER TABLE receipt_processing_jobs ADD COLUMN origin_path TEXT"
+        )
+    if "ai_opinion_json" not in columns:
+        # RL-122: the Local AI second opinion for an open review.
+        connection.execute(
+            "ALTER TABLE receipt_processing_jobs ADD COLUMN ai_opinion_json TEXT"
+        )
+
+
 def initialize_receipt_jobs(database_path: str | Path) -> None:
     with _connect(database_path) as connection:
         connection.executescript(JOB_SCHEMA)
+        _add_missing_job_columns(connection)
+        # RL-107: a job's stored upload is only needed while its review is
+        # open. Release copies left behind by reviews that were already saved
+        # or discarded (including ones from before this cleanup existed).
+        for table in ("receipt_processing_pages", "receipt_processing_sources"):
+            connection.execute(
+                f"""
+                DELETE FROM {table}
+                WHERE job_id IN (
+                    SELECT id FROM receipt_processing_jobs
+                    WHERE status IN (?, ?)
+                )
+                """,
+                CLOSED_JOB_STATUSES,
+            )
+        connection.execute(
+            """
+            UPDATE receipt_processing_jobs SET ai_opinion_json = NULL
+            WHERE status IN (?, ?) AND ai_opinion_json IS NOT NULL
+            """,
+            CLOSED_JOB_STATUSES,
+        )
 
 
 def create_local_receipt_job(
@@ -129,8 +187,14 @@ def create_local_receipt_job(
     prepared_pages: list[bytes],
     language: str,
     source_files: list[dict[str, object]],
+    origin: str = ORIGIN_UPLOAD,
+    origin_path: str | None = None,
 ) -> tuple[str, bool]:
-    """Create one durable job, or reconnect to the active job for this image."""
+    """Create one durable job, or reconnect to the active job for this image.
+
+    ``origin`` and ``origin_path`` record where the receipt came from, e.g. a
+    file in Talli's Case Files folder (RL-114).
+    """
 
     if not prepared_pages:
         raise ValueError("Select at least one prepared receipt image.")
@@ -155,8 +219,8 @@ def create_local_receipt_job(
             """
             INSERT INTO receipt_processing_jobs (
                 id, image_hash, status, stage, message, language, page_count,
-                created_at, updated_at
-            ) VALUES (?, ?, 'queued', 'Queued', ?, ?, ?, ?, ?)
+                created_at, updated_at, origin, origin_path
+            ) VALUES (?, ?, 'queued', 'Queued', ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 job_id,
@@ -166,6 +230,8 @@ def create_local_receipt_job(
                 len(prepared_pages),
                 timestamp,
                 timestamp,
+                origin,
+                origin_path,
             ),
         )
         connection.executemany(
@@ -212,6 +278,171 @@ def get_receipt_job(
     return dict(row) if row is not None else None
 
 
+def list_unfinished_receipt_jobs(
+    database_path: str | Path, *, limit: int = 10
+) -> list[dict[str, Any]]:
+    """Return reviews that were read but never saved or discarded (RL-107).
+
+    Each entry has the job id, when it was started (UTC ISO text), how many
+    images it holds, and the store, date and total that OCR read, so the user
+    can recognize the receipt and resume it from any device.
+    """
+
+    initialize_receipt_jobs(database_path)
+    with _connect(database_path) as connection:
+        rows = connection.execute(
+            """
+            SELECT id, created_at, page_count, result_json, origin
+            FROM receipt_processing_jobs
+            WHERE status = 'review'
+            ORDER BY created_at DESC
+            LIMIT ?
+            """,
+            (int(limit),),
+        ).fetchall()
+    unfinished: list[dict[str, Any]] = []
+    for row in rows:
+        receipt: dict[str, Any] = {}
+        try:
+            receipt = dict(json.loads(str(row["result_json"] or "{}")).get("receipt") or {})
+        except (TypeError, ValueError, AttributeError):
+            receipt = {}
+        unfinished.append(
+            {
+                "id": str(row["id"]),
+                "created_at": str(row["created_at"]),
+                "page_count": int(row["page_count"] or 0),
+                "store_name": str(receipt.get("store_name") or "").strip(),
+                "transaction_date": str(receipt.get("transaction_date") or "").strip(),
+                "total": receipt.get("total"),
+                "origin": str(row["origin"] or ORIGIN_UPLOAD),
+            }
+        )
+    return unfinished
+
+
+def find_open_job_for_image(
+    database_path: str | Path, image_hash: str
+) -> dict[str, Any] | None:
+    """Return a queued, processing or unsaved-review job for this image."""
+
+    initialize_receipt_jobs(database_path)
+    with _connect(database_path) as connection:
+        row = connection.execute(
+            """
+            SELECT id, status, origin FROM receipt_processing_jobs
+            WHERE image_hash = ? AND status IN ('queued', 'processing', 'review')
+            ORDER BY created_at DESC
+            LIMIT 1
+            """,
+            (image_hash,),
+        ).fetchone()
+    return dict(row) if row is not None else None
+
+
+def count_jobs_by_origin(database_path: str | Path, origin: str) -> dict[str, int]:
+    """Count open jobs from one origin: being read and waiting for review."""
+
+    initialize_receipt_jobs(database_path)
+    with _connect(database_path) as connection:
+        rows = connection.execute(
+            """
+            SELECT status, COUNT(*) AS n FROM receipt_processing_jobs
+            WHERE origin = ? AND status IN ('queued', 'processing', 'review')
+            GROUP BY status
+            """,
+            (origin,),
+        ).fetchall()
+    counts = {str(row["status"]): int(row["n"]) for row in rows}
+    return {
+        "reading": counts.get("queued", 0) + counts.get("processing", 0),
+        "review": counts.get("review", 0),
+    }
+
+
+def list_failed_jobs_with_files(
+    database_path: str | Path, origin: str
+) -> list[dict[str, Any]]:
+    """Failed jobs from one origin whose source file has not been moved yet."""
+
+    initialize_receipt_jobs(database_path)
+    with _connect(database_path) as connection:
+        rows = connection.execute(
+            """
+            SELECT id, origin_path, error FROM receipt_processing_jobs
+            WHERE origin = ? AND status = 'failed' AND origin_path IS NOT NULL
+            """,
+            (origin,),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def set_job_origin_path(
+    database_path: str | Path, job_id: str, origin_path: str | None
+) -> None:
+    with _connect(database_path) as connection:
+        connection.execute(
+            "UPDATE receipt_processing_jobs SET origin_path = ? WHERE id = ?",
+            (origin_path, job_id),
+        )
+
+
+def count_unfinished_receipt_jobs(
+    database_path: str | Path, *, started_before: str | None = None
+) -> int:
+    """Count reviews read but never saved or discarded (optionally older ones)."""
+
+    initialize_receipt_jobs(database_path)
+    query = "SELECT COUNT(*) FROM receipt_processing_jobs WHERE status = 'review'"
+    params: tuple[str, ...] = ()
+    if started_before:
+        query += " AND created_at < ?"
+        params = (started_before,)
+    with _connect(database_path) as connection:
+        return int(connection.execute(query, params).fetchone()[0])
+
+
+def discard_unfinished_receipt_jobs(
+    database_path: str | Path, *, started_before: str
+) -> int:
+    """Discard every unsaved review started before a UTC ISO time.
+
+    Jobs still being read are never touched. Saved receipts are separate
+    and are not affected. Returns how many reviews were discarded.
+    """
+
+    initialize_receipt_jobs(database_path)
+    with _connect(database_path) as connection:
+        ids = [
+            str(row["id"])
+            for row in connection.execute(
+                """
+                SELECT id FROM receipt_processing_jobs
+                WHERE status = 'review' AND created_at < ?
+                """,
+                (started_before,),
+            ).fetchall()
+        ]
+        timestamp = _now()
+        for job_id in ids:
+            connection.execute(
+                """
+                UPDATE receipt_processing_jobs
+                SET status = 'discarded', stage = 'Discarded',
+                    message = 'Old unsaved review discarded.', updated_at = ?
+                WHERE id = ?
+                """,
+                (timestamp, job_id),
+            )
+            _release_job_files(connection, job_id)
+    with _IN_FLIGHT_LOCK:
+        for job_id in ids:
+            _DIAGNOSTICS.pop(job_id, None)
+    if ids:
+        _terminal("bulk", "DISCARDED", f"{len(ids)} old unsaved review(s) discarded.")
+    return len(ids)
+
+
 def get_receipt_job_result(
     database_path: str | Path, job_id: str
 ) -> dict[str, Any] | None:
@@ -219,6 +450,45 @@ def get_receipt_job_result(
     if not job or not job.get("result_json"):
         return None
     return json.loads(str(job["result_json"]))
+
+
+def save_job_ai_opinion(
+    database_path: str | Path, job_id: str, opinion: dict[str, Any]
+) -> bool:
+    """Keep a review's Local AI second opinion with its job (RL-122).
+
+    Only open reviews keep one; a saved or discarded job is left alone.
+    Running the second opinion again replaces the stored one.
+    """
+
+    if not job_id:
+        return False
+    initialize_receipt_jobs(database_path)
+    with _connect(database_path) as connection:
+        cursor = connection.execute(
+            f"""
+            UPDATE receipt_processing_jobs
+            SET ai_opinion_json = ?
+            WHERE id = ? AND status NOT IN ({", ".join("?" for _ in CLOSED_JOB_STATUSES)})
+            """,
+            (json.dumps(opinion), job_id, *CLOSED_JOB_STATUSES),
+        )
+    return cursor.rowcount > 0
+
+
+def get_job_ai_opinion(
+    database_path: str | Path, job_id: str
+) -> dict[str, Any] | None:
+    """The stored Local AI second opinion for an open review, if any (RL-122)."""
+
+    job = get_receipt_job(database_path, job_id)
+    if not job or job.get("status") in CLOSED_JOB_STATUSES or not job.get("ai_opinion_json"):
+        return None
+    try:
+        opinion = json.loads(str(job["ai_opinion_json"]))
+    except ValueError:
+        return None
+    return opinion if isinstance(opinion, dict) else None
 
 
 def get_receipt_job_sources(
@@ -302,12 +572,58 @@ def finish_receipt_job(
             """,
             (saved_receipt_id, _now(), job_id),
         )
-        connection.execute(
-            "DELETE FROM receipt_processing_pages WHERE job_id = ?", (job_id,)
-        )
+        _release_job_files(connection, job_id)
     with _IN_FLIGHT_LOCK:
         _DIAGNOSTICS.pop(job_id, None)
     _terminal(job_id, "FINISHED", f"Saved as receipt {saved_receipt_id}.")
+
+
+def _release_job_files(connection: sqlite3.Connection, job_id: str) -> None:
+    """Delete the stored upload and prepared pages once a review is closed."""
+
+    connection.execute(
+        "DELETE FROM receipt_processing_pages WHERE job_id = ?", (job_id,)
+    )
+    connection.execute(
+        "DELETE FROM receipt_processing_sources WHERE job_id = ?", (job_id,)
+    )
+    connection.execute(
+        "UPDATE receipt_processing_jobs SET ai_opinion_json = NULL WHERE id = ?",
+        (job_id,),
+    )
+
+
+def discard_receipt_job(database_path: str | Path, job_id: str) -> bool:
+    """Close an unsaved review and delete its stored upload (RL-107).
+
+    A job that is still queued or being read is left alone, so the OCR worker
+    never loses its pages mid-run. Returns True when the job was discarded.
+    """
+
+    initialize_receipt_jobs(database_path)
+    with _connect(database_path) as connection:
+        row = connection.execute(
+            "SELECT status FROM receipt_processing_jobs WHERE id = ?", (job_id,)
+        ).fetchone()
+        if row is None:
+            return False
+        status = str(row["status"])
+        if status in ACTIVE_JOB_STATUSES or status in CLOSED_JOB_STATUSES:
+            return False
+        connection.execute(
+            """
+            UPDATE receipt_processing_jobs
+            SET status = 'discarded', stage = 'Discarded',
+                message = 'Review discarded before saving.', updated_at = ?
+            WHERE id = ?
+            """,
+            (_now(), job_id),
+        )
+        _release_job_files(connection, job_id)
+    with _IN_FLIGHT_LOCK:
+        _DIAGNOSTICS.pop(job_id, None)
+    _terminal(job_id, "DISCARDED", "Review discarded; stored upload deleted.")
+    return True
 
 
 def _run_local_receipt_job(database_path: str | Path, job_id: str) -> None:

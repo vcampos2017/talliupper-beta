@@ -20,7 +20,8 @@ jobs:
           python-version: ${{ matrix.python-version }}
           cache: pip
       - run: python -m pip install --upgrade pip
-      - run: python -m pip install -r requirements-dev.txt
+      # RL-77: test the exact versions testers get.
+      - run: python -m pip install -r requirements-dev.txt -c constraints.txt
       - run: python -m pytest -q
 
   windows-local-dependency-check:
@@ -33,4 +34,4 @@ jobs:
           cache: pip
       - run: python -m pip install --upgrade pip
       - name: Confirm local OCR packages resolve on Windows
-        run: python -m pip install --dry-run -r requirements-local.txt
+        run: python -m pip install --dry-run -r requirements-local.txt -c constraints.txt

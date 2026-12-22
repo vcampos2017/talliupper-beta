@@ -4,8 +4,11 @@
     that the Windows installer put on this computer (RL-103).
 
 .DESCRIPTION
-    Run by setup after the files are copied, and again by Launch-TalliUpper.ps1
-    if the packages are missing (for example, setup ran without internet).
+    Since RL-137 the setup file already carries the packages and OCR models
+    (installed by build.ps1, which runs this script against installer\build),
+    so on a person's computer this script only confirms they load. It still
+    downloads with pip if the packages are missing or broken, and
+    Launch-TalliUpper.ps1 runs it again in that case.
 
       1. Skip everything if the same package list is already installed.
       2. pip install requirements.txt, held to the exact versions in
@@ -19,6 +22,14 @@
 .PARAMETER InstallDir
     The TalliUpper install folder (the one holding python, app and tools).
 
+.PARAMETER AppFolder
+    Folder holding requirements*.txt (default: <InstallDir>\app). build.ps1
+    points it at the repository.
+
+.PARAMETER LogFile
+    Where to write the log (default:
+    %LOCALAPPDATA%\TalliUpper\logs\install-packages.log).
+
 .PARAMETER SkipModels
     Do not download the OCR models now.
 
@@ -28,6 +39,8 @@
 [CmdletBinding()]
 param(
     [string]$InstallDir = '',
+    [string]$AppFolder = '',
+    [string]$LogFile = '',
     [switch]$SkipModels,
     [switch]$PauseOnError
 )
@@ -36,13 +49,20 @@ $ErrorActionPreference = 'Continue'
 # Windows PowerShell 5.1 leaves $PSScriptRoot empty inside param() defaults.
 if (-not $InstallDir) { $InstallDir = Split-Path -Parent $PSScriptRoot }
 $Python = Join-Path $InstallDir 'python\python.exe'
-$AppFolder = Join-Path $InstallDir 'app'
+if (-not $AppFolder) { $AppFolder = Join-Path $InstallDir 'app' }
 $Requirements = Join-Path $AppFolder 'requirements.txt'
 $Constraints = Join-Path $InstallDir 'constraints.txt'
 $ReadyMarker = Join-Path $InstallDir 'python\.talliupper_packages_ready'
 $DataRoot = Join-Path $env:LOCALAPPDATA 'TalliUpper'
-$LogFolder = Join-Path $DataRoot 'logs'
-$Log = Join-Path $LogFolder 'install-packages.log'
+# RL-137: OCR models ship inside the install folder.
+$ModelsFolder = Join-Path $InstallDir 'models'
+if ($LogFile) {
+    $Log = $LogFile
+    $LogFolder = Split-Path -Parent $Log
+} else {
+    $LogFolder = Join-Path $DataRoot 'logs'
+    $Log = Join-Path $LogFolder 'install-packages.log'
+}
 
 New-Item -ItemType Directory -Force -Path $LogFolder | Out-Null
 Set-Content -LiteralPath $Log -Value "TalliUpper package install, $(Get-Date -Format 's')" -Encoding UTF8
@@ -123,7 +143,7 @@ Write-Step 'Packages are ready.'
 # 3. Optional: download the English OCR models now.
 if (-not $SkipModels) {
     Write-Step 'Downloading the English OCR models (one time)...'
-    $env:PADDLE_PDX_CACHE_HOME = Join-Path $DataRoot 'models'
+    $env:PADDLE_PDX_CACHE_HOME = $ModelsFolder
     Push-Location -LiteralPath $AppFolder
     try {
         # Single quotes inside: Windows PowerShell 5.1 drops embedded double

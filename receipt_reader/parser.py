@@ -184,6 +184,40 @@ HEADER_ID_FIELDS = re.compile(
 SUITE_OR_REDACTED = re.compile(r"\b(?:STE|SUITE)\s*#?\s*\w{1,5}\s*$|\[REDACTED\b", re.IGNORECASE)
 # A trailing store number after the brand, as in ``The UPS Store #0123``.
 TRAILING_STORE_NUMBER = re.compile(r"\bSTORE\s*(?:#|NO\.?)?\s*\d*\s*$", re.IGNORECASE)
+TRAILING_HASH_STORE_NUMBER = re.compile(r"\s*#\s*\d{2,6}\s*$")
+# Fuel sales (RL-121).  Pumps print gallons and the price per gallon to three
+# decimals and often no line price at all.
+FUEL_THREE_DECIMALS = r"\d{1,3}\.\d{3}"
+# "11.655 G @ $2.919/G", "11.655 GAL @ 2.919 /GAL", "11.655 @ $2.919"
+FUEL_INLINE = re.compile(
+    rf"(?<![\d.])(?P<gallons>{FUEL_THREE_DECIMALS})\s*(?:G(?:AL(?:LONS?|S)?)?\.?)?\s*@\s*\$?\s*"
+    rf"(?P<price>\d\.\d{{3}})(?!\d)(?:\s*/\s*G(?:AL)?\.?)?",
+    re.IGNORECASE,
+)
+# Column row under a "Pump  Gallons  Price" header: "2 11.655 $ 2.919".
+FUEL_COLUMNS = re.compile(
+    rf"^\s*(?:#?\s*\d{{1,2}}\s+)?(?P<gallons>{FUEL_THREE_DECIMALS})\s+\$?\s*"
+    rf"(?P<price>\d\.\d{{3}})\s*$"
+)
+FUEL_COLUMN_HEADER = re.compile(r"\bGAL(?:LONS?|S)?\b.*\bPRICE\b", re.IGNORECASE)
+FUEL_GALLONS_LABEL = re.compile(
+    rf"\b(?:GALLONS?|GALS?|VOLUME)\b\s*:?\s*(?P<gallons>{FUEL_THREE_DECIMALS})(?!\d)",
+    re.IGNORECASE,
+)
+FUEL_PRICE_LABEL = re.compile(
+    r"\b(?:PRICE|PPG)\s*(?:/\s*GAL(?:LON)?\.?|PER\s+GAL(?:LON)?\.?)?\s*:?\s*\$?\s*"
+    r"(?P<price>\d\.\d{3})(?!\d)",
+    re.IGNORECASE,
+)
+FUEL_PRODUCT_LABEL = re.compile(
+    r"^\s*(?:PRODUCT|GRADE|FUEL(?:\s+TYPE)?)\s*:\s*(?P<name>[A-Z][A-Z0-9 +/-]{1,30}?)\s*$",
+    re.IGNORECASE,
+)
+FUEL_GRADE_WORDS = re.compile(
+    r"\b(?:UNLEADED(?:\s+PLUS)?|UNL(?:EADED)?|REGULAR|MID\s*-?\s*GRADE|PLUS|PREMIUM|SUPER|"
+    r"DIESEL|E\s*-?\s*85|E\s*-?\s*15|ETHANOL[- ]FREE|REC(?:REATIONAL)?\s+FUEL)\b",
+    re.IGNORECASE,
+)
 PHONE_OR_WEB = re.compile(
     r"(?:\(?\d{3}\)?[-.\s]\d{3}[-.\s]\d{4}|WWW\.|HTTPS?://|\.COM\b)",
     re.IGNORECASE,
@@ -213,7 +247,9 @@ PRODUCT_CODE_AT_START = re.compile(
 )
 PRINTED_ITEM_COUNT = re.compile(
     # OCR can drop the space in "ITEMS SOLD" ("# ITEMSOLD 11").
-    r"\b(?:ITEMS\s*(?:PURCHASED|[S5$?]?OLD)|SOLD)\s*:?\s*(?P<count>\d+)\b",
+    # Costco prints "ITEMS SOLD = 12"; OCR may read the "=" as "-" or a
+    # stray glyph ("ITEMS SOLD 厦 12"), so allow a few non-alphanumerics.
+    r"\b(?:ITEMS\s*(?:PURCHASED|[S5$?]?OLD)|SOLD)\s*(?:[^0-9A-Za-z\n]{0,4})(?P<count>\d+)\b",
     re.IGNORECASE,
 )
 # Petco prints the count on its own line: ``3 Items``. Anchor the whole line so
@@ -236,6 +272,10 @@ QUANTITY_DETAIL_ROW = re.compile(
     r"^\s*(?:(?:REG(?:ULAR)?\.?\s+)?PRICE\s*:?\s*)?"
     r"(?P<quantity>\d{1,3})\s*@\s*$",
     re.IGNORECASE,
+)
+# The ``qty@unit`` suffix a vendor profile writes before a row's line total.
+TRUSTED_QUANTITY_SUFFIX = re.compile(
+    r"\s(?P<quantity>\d{1,3}(?:\.\d+)?)@(?P<unit>\d{1,7}\.\d{2})$"
 )
 ORDERED_PRICE_LINE = re.compile(
     r"^\s*ORDERED\s+PRICE(?:\s+\$?\d{1,7}(?:,\d{3})*\.\d{2})?\s*$",
@@ -284,6 +324,7 @@ MERCHANT_ALIASES = (
         re.compile(r"\bGREAT\b.{0,40}\bCLIPS\b", re.IGNORECASE),
         "Great Clips",
     ),
+    (re.compile(r"\bQUIK\s*TRIP\b", re.IGNORECASE), "QuikTrip"),
 )
 # Websites printed on receipts; the receipt's own domain names its merchant
 # even when the header logo is unreadable.
@@ -293,6 +334,7 @@ MERCHANT_DOMAINS = (
     ("petco.com", "Petco"),
     ("walmart.com", "Walmart"),
     ("rockler.com", "Rockler"),
+    ("quiktrip.com", "QuikTrip"),
 )
 # Chain names compared (letters only) with a misread header logo.  Short
 # names such as H-E-B are left out: a near miss on three letters is chance.
@@ -303,6 +345,7 @@ FUZZY_CHAIN_NAMES = (
     ("HOMEDEPOT", "The Home Depot"),
     ("THEHOMEDEPOT", "The Home Depot"),
     ("MCDONALDS", "McDonald's"),
+    ("QUIKTRIP", "QuikTrip"),
 )
 # A header that starts with the receipt's own store number ("09998 MAIN PLAZA")
 # names the location, not the merchant.
@@ -739,6 +782,9 @@ def _merchant_alias(lines: list[OcrLine]) -> tuple[str, int] | None:
 def _fuzzy_chain_name(text: str) -> str | None:
     """Return the known chain a header line nearly spells, or None."""
 
+    # A trailing store number ("QUIKTAIP #01234") identifies the location,
+    # not the chain, so it is set aside before the comparison (RL-121).
+    text = TRAILING_HASH_STORE_NUMBER.sub("", text)
     compact = re.sub(r"[^A-Z]", "", text.upper())
     if len(compact) < 6 or re.search(r"\d{3,}", text):
         return None
@@ -1657,7 +1703,163 @@ def parse_receipt(lines: list[OcrLine] | tuple[OcrLine, ...]) -> ParseResult:
 
     result = _parse_receipt_lines(lines)
     repaired = _retry_with_spaced_decimal_price(list(lines), result)
-    return repaired or result
+    result = repaired or result
+    repeated = _retry_with_repeated_item_price(list(lines), result)
+    return repeated or result
+
+
+# What OCR left after a repeated item's description when it merged the price
+# column of back-to-back identical rows (RL-128): an optional food flag, a
+# price fragment such as ``96`` or ``9.``, and the tax markers, often doubled
+# (``XX``).  ``TMPT PP 12CT 023100146790 96 XX`` is two ``9.96 X`` rows.
+REPEATED_ROW_REMAINDER = re.compile(
+    r"^(?:(?P<flag>[A-Z])\s+)?(?P<fragment>\d{1,4}\.?\d{0,2})?\s*(?P<markers>[A-Z]{1,3})?$"
+)
+
+
+def _retry_with_repeated_item_price(
+    lines: list[OcrLine], result: ParseResult
+) -> ParseResult | None:
+    """Recover identical items printed on back-to-back rows (RL-128).
+
+    When the same item is scanned twice in a row, OCR can read the two price
+    cells as one fragment on the first row (``... 96 XX``) and nothing on the
+    second, so both rows are lost.  The rows are filled in only when the
+    receipt confirms it:
+
+    * two or more adjacent unused rows before the totals have the same
+      description, and exactly one of them carries leftover price text;
+    * that leftover has a price fragment or repeated tax markers;
+    * the amount the items are short of the printed subtotal splits evenly
+      over the rows, and the fragment's digits end that price;
+    * a printed item count, if any, agrees.
+
+    The receipt is then read again with the rows repaired, and the repair is
+    kept only when the items now match the subtotal.
+    """
+
+    receipt = result.receipt
+    if receipt.subtotal is None or not receipt.items:
+        return None
+    purchased = [
+        item for item in receipt.items if not is_gratuity_item_name(item.name)
+    ]
+    shortfall = round(receipt.subtotal - sum(item.line_total for item in purchased), 2)
+    if shortfall <= 0.02:
+        return None
+    summary_positions = [
+        decision.index
+        for decision in result.decisions
+        if decision.role in {"subtotal", "tax", "total"}
+    ]
+    first_summary = min(summary_positions) if summary_positions else None
+    unused = sorted(
+        (
+            decision
+            for decision in result.decisions
+            if decision.role in {"ignored", "missing_item_candidate"}
+            and (first_summary is None or decision.index < first_summary)
+        ),
+        key=lambda decision: decision.index,
+    )
+    texts = [line.text for line in lines]
+    by_index = {decision.index: decision for decision in unused}
+
+    def same_item(text: str, description: str) -> bool:
+        text = " ".join(text.split())
+        return text == description or (
+            text.startswith(description + " ")
+            and REPEATED_ROW_REMAINDER.match(text[len(description):].strip()) is not None
+        )
+
+    candidates: list[tuple[list[int], str, str, str]] = []
+    seen_runs: set[tuple[int, ...]] = set()
+    for decision in unused:
+        description = " ".join(decision.text.split())
+        if (
+            not _looks_like_item(description)
+            or NON_ITEM_WORDS.search(description)
+            or date_from_text(description)
+            or amount_at_end(description) is not None
+        ):
+            continue
+        run = [decision.index]
+        while run[0] - 1 in by_index and same_item(by_index[run[0] - 1].text, description):
+            run.insert(0, run[0] - 1)
+        while run[-1] + 1 in by_index and same_item(by_index[run[-1] + 1].text, description):
+            run.append(run[-1] + 1)
+        if len(run) < 2 or tuple(run) in seen_runs:
+            continue
+        seen_runs.add(tuple(run))
+        group_texts = [" ".join(by_index[index].text.split()) for index in run]
+        remainders = [
+            text[len(description):].strip() for text in group_texts if text != description
+        ]
+        if len(remainders) != 1:
+            continue
+        match = REPEATED_ROW_REMAINDER.match(remainders[0])
+        if match is None:
+            continue
+        fragment = match.group("fragment") or ""
+        markers = match.group("markers") or ""
+        repeated_markers = len(markers) > 1 and len(set(markers)) == 1
+        if not fragment and not repeated_markers:
+            continue
+        count = len(run)
+        price = round(shortfall / count, 2)
+        if price <= 0 or abs(price * count - shortfall) > 0.005:
+            continue
+        digits = f"{price:.2f}".replace(".", "")
+        if fragment and not digits.endswith(fragment.replace(".", "")) and not (
+            fragment.endswith(".") and f"{price:.2f}".startswith(fragment)
+        ):
+            continue
+        expected = printed_item_count("\n".join(texts))
+        if expected is not None and expected != len(purchased) + count:
+            continue
+        fixed = " ".join(
+            part
+            for part in (description, match.group("flag"), f"{price:.2f}", markers[:1])
+            if part
+        )
+        line_positions: list[int] = []
+        for index in run:
+            original = by_index[index].text
+            found = [
+                position for position, text in enumerate(texts)
+                if text == original and position not in line_positions
+            ]
+            if not found:
+                break
+            line_positions.append(found[0])
+        else:
+            if line_positions == list(range(line_positions[0], line_positions[0] + count)):
+                candidates.append((line_positions, fixed, remainders[0], description))
+    if len(candidates) != 1:
+        return None
+    line_positions, fixed_text, printed, description = candidates[0]
+    repaired_lines = list(lines)
+    for index in line_positions:
+        source = lines[index]
+        repaired_lines[index] = OcrLine(fixed_text, source.confidence, source.box)
+    retry = _parse_receipt_lines(repaired_lines)
+    retry_receipt = retry.receipt
+    retry_purchased = [
+        item for item in retry_receipt.items if not is_gratuity_item_name(item.name)
+    ]
+    if (
+        len(retry_purchased) != len(purchased) + len(line_positions)
+        or retry_receipt.subtotal is None
+        or abs(retry_receipt.subtotal - sum(item.line_total for item in retry_purchased))
+        > 0.02
+    ):
+        return None
+    retry_receipt.notes.append(
+        f"{len(line_positions)} identical rows were printed back to back and OCR "
+        f"merged their prices ('{printed}'); each was given the price that "
+        "makes the items match the printed subtotal. Check them before saving."
+    )
+    return retry
 
 
 def _retry_with_spaced_decimal_price(
@@ -1751,6 +1953,140 @@ def _retry_with_spaced_decimal_price(
         "space; the printed subtotal confirmed it. Check it before saving."
     )
     return retry
+
+
+@dataclass(frozen=True, slots=True)
+class _FuelSale:
+    gallons: float
+    price_per_gallon: float
+    name: str
+    line_indexes: tuple[int, ...]
+
+
+def _fuel_product_name(lines: list[OcrLine], near: int) -> tuple[str, int | None]:
+    """Name the fuel from a ``Product: UNLEADED`` line or a nearby grade word."""
+
+    window = range(max(0, near - 3), min(len(lines), near + 4))
+    for index in sorted(window, key=lambda candidate: abs(candidate - near)):
+        match = FUEL_PRODUCT_LABEL.match(lines[index].text)
+        if match is not None:
+            return match.group("name").strip().title(), index
+    for index in sorted(window, key=lambda candidate: abs(candidate - near)):
+        grade = FUEL_GRADE_WORDS.search(lines[index].text)
+        if grade is not None:
+            return re.sub(r"\s+", " ", grade.group(0)).title(), index
+    return "Fuel", None
+
+
+def _fuel_sale(lines: list[OcrLine], roles: dict[int, tuple[str, str]]) -> _FuelSale | None:
+    """Find a pump sale printed as gallons x price per gallon (RL-121).
+
+    Pay-at-the-pump receipts often print only the gallons, the price per
+    gallon and the total, so no line ends in a charged price.  Three printed
+    decimals on both numbers, plus a gallons word on the row or its column
+    header, keep ordinary prices and quantities from matching.
+    """
+
+    for index, line in enumerate(lines):
+        if index in roles:
+            continue
+        text = line.text
+        match = FUEL_INLINE.search(text)
+        used = [index]
+        if match is None:
+            match = FUEL_COLUMNS.match(text)
+            header = next(
+                (
+                    candidate
+                    for candidate in range(max(0, index - 2), index)
+                    if FUEL_COLUMN_HEADER.search(lines[candidate].text)
+                ),
+                None,
+            )
+            if match is not None and header is None:
+                match = None
+            elif match is not None:
+                used.insert(0, header)
+        if match is not None:
+            gallons = float(match.group("gallons"))
+            price = float(match.group("price"))
+        else:
+            gallons_match = FUEL_GALLONS_LABEL.search(text)
+            if gallons_match is None:
+                continue
+            price_match = FUEL_PRICE_LABEL.search(text)
+            price_index = index
+            if price_match is None:
+                for candidate in range(max(0, index - 2), min(len(lines), index + 3)):
+                    if candidate == index or candidate in roles:
+                        continue
+                    price_match = FUEL_PRICE_LABEL.search(lines[candidate].text)
+                    if price_match is not None:
+                        price_index = candidate
+                        break
+            if price_match is None:
+                continue
+            gallons = float(gallons_match.group("gallons"))
+            price = float(price_match.group("price"))
+            if price_index != index:
+                used.append(price_index)
+        if gallons <= 0 or not 0.5 <= price <= 20:
+            continue
+        name, name_index = _fuel_product_name(lines, index)
+        if name_index is not None and name_index not in used:
+            used.append(name_index)
+        return _FuelSale(gallons, price, name, tuple(sorted(used)))
+    return None
+
+
+def _add_fuel_sale(
+    lines: list[OcrLine],
+    roles: dict[int, tuple[str, str]],
+    items: list[ReceiptItem],
+    item_confidences: list[float],
+    total: float | None,
+    tax: float | None,
+    notes: list[str],
+) -> None:
+    """Add a pump fuel sale as an item when no row already charges it."""
+
+    sale = _fuel_sale(lines, roles)
+    if sale is None:
+        return
+    line_total = round(sale.gallons * sale.price_per_gallon + 1e-9, 2)
+    if any(abs(item.line_total - line_total) <= 0.02 for item in items):
+        return
+    # Prefer the printed total when it is the fuel sale alone (fuel tax is
+    # built into the pump price, so no tax line is printed).
+    if total is not None and not items and not tax and abs(total - line_total) <= 0.02:
+        line_total = total
+    items.append(
+        ReceiptItem(
+            name=sale.name,
+            category="Fuel",
+            quantity=sale.gallons,
+            unit_price=sale.price_per_gallon,
+            discount=None,
+            line_total=line_total,
+        )
+    )
+    item_index = next(
+        index for index in sale.line_indexes
+        if FUEL_INLINE.search(lines[index].text)
+        or FUEL_COLUMNS.match(lines[index].text)
+        or FUEL_GALLONS_LABEL.search(lines[index].text)
+    )
+    item_confidences.append(lines[item_index].confidence)
+    for index in sale.line_indexes:
+        roles[index] = (
+            ("item", "Fuel sale: gallons x price per gallon")
+            if index == item_index
+            else ("item_description", "Fuel sale detail (pump, gallons header or product)")
+        )
+    notes.append(
+        f"Fuel sale read as {sale.gallons:g} gallons at ${sale.price_per_gallon:.3f}/gal "
+        f"= ${line_total:.2f}; check it against the receipt."
+    )
 
 
 def _parse_receipt_lines(lines: list[OcrLine] | tuple[OcrLine, ...]) -> ParseResult:
@@ -1985,6 +2321,7 @@ def _parse_receipt_lines(lines: list[OcrLine] | tuple[OcrLine, ...]) -> ParseRes
             "$5.007 for $5.00T); the price was confirmed by the receipt. Check it before saving."
         )
 
+    trusted_rows = vendor is not None and vendor.trusted_item_rows
     for index, line in enumerate(clean_lines[:cutoff]):
         if index == store_index or index in roles or _is_summary(line.text):
             continue
@@ -1996,6 +2333,35 @@ def _parse_receipt_lines(lines: list[OcrLine] | tuple[OcrLine, ...]) -> ParseRes
             )
             continue
         parsed_amount = amount_at_end(line.text)
+        if trusted_rows and parsed_amount is not None:
+            # The vendor profile already built one finished row per product
+            # (``NAME 2@2.98 5.96``); read it as is (RL-123).
+            line_total, amount_start = parsed_amount
+            description = line.text[:amount_start].strip(" :-")
+            quantity = 1.0
+            unit_price = line_total
+            if (suffix := TRUSTED_QUANTITY_SUFFIX.search(description)) is not None:
+                quantity = float(suffix.group("quantity"))
+                unit_price = float(suffix.group("unit"))
+                description = description[: suffix.start()].strip(" :-")
+            if not description:
+                continue
+            items.append(
+                ReceiptItem(
+                    name=description,
+                    quantity=quantity,
+                    unit_price=unit_price,
+                    discount=None,
+                    line_total=line_total,
+                )
+            )
+            item_confidences.append(line.confidence)
+            item_lines.append(index)
+            roles[index] = (
+                "item",
+                f"Product row read from the {vendor.name} order page layout",
+            )
+            continue
         restored_decimal = False
         if parsed_amount is None:
             parsed_amount = _dollar_amount_missing_decimal(line.text)
@@ -2220,6 +2586,8 @@ def _parse_receipt_lines(lines: list[OcrLine] | tuple[OcrLine, ...]) -> ParseRes
     items, item_lines = _apply_void_markers(
         clean_lines, cutoff, roles, items, item_lines, subtotal, expected_count, notes
     )
+
+    _add_fuel_sale(clean_lines, roles, items, item_confidences, total, tax, notes)
 
     if ordered_price_rows:
         notes.append(

@@ -1,0 +1,10 @@
+# TalliUpper's Streamlit settings (RL-112).
+#
+# Streamlit can send anonymous usage statistics to Streamlit (the company).
+# TalliUpper turns this off so nothing about how you use the app leaves your
+# computer. If you'd like to help Streamlit with those statistics, change
+# false to true below, save this file, and restart TalliUpper.
+# TalliUpper itself never collects usage statistics either way.
+
+[browser]
+gatherUsageStats = false

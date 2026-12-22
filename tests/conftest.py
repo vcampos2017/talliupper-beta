@@ -19,3 +19,10 @@ def pytest_collection_modifyitems(items):
             "test runs on Windows. Give these parameters a short "
             "pytest.param(..., id=...):\n" + "\n".join(too_long)
         )
+
+
+@pytest.fixture(autouse=True)
+def _no_case_files_watcher(monkeypatch):
+    """Never let app tests watch or move files in the real Case Files folder."""
+
+    monkeypatch.setenv("TALLIUPPER_CASE_FILES", "0")

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from io import BytesIO
 
 from PIL import Image, ImageOps, UnidentifiedImageError
@@ -12,6 +13,20 @@ try:
     register_heif_opener()
 except ImportError:  # Pillow still handles the other supported formats.
     pass
+
+
+def prepared_pages_hash(prepared_pages: list[bytes]) -> str:
+    """Identity of one receipt: SHA-256 over its prepared pages, in order.
+
+    Saved receipts keep this as ``image_sha256``, so the same value finds an
+    already-saved receipt or an open review of the same image.
+    """
+
+    digest = hashlib.sha256()
+    for prepared in prepared_pages:
+        digest.update(len(prepared).to_bytes(8, "big"))
+        digest.update(prepared)
+    return digest.hexdigest()
 
 
 class InvalidImageError(ValueError):
